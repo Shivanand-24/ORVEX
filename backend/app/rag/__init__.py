@@ -17,6 +17,11 @@ from app.rag.schemas import (
     RetrievalResult,
     RetrievedContext,
 )
+from app.rag.vector_store import (
+    PGVectorRepository,
+    VectorRetriever,
+    pg_vector_repository,
+)
 
 __all__ = [
     "DEFAULT_CHUNK_OVERLAP",
@@ -25,11 +30,14 @@ __all__ = [
     "Chunk",
     "ContextBuilder",
     "MockRetriever",
+    "PGVectorRepository",
     "RetrievalChunk",
     "RetrievalRequest",
     "RetrievalResult",
     "RetrievedContext",
     "TextChunker",
+    "VectorRetriever",
     "build_retrieved_context",
     "chunk_text",
+    "pg_vector_repository",
 ]

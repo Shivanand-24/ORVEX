@@ -2,7 +2,7 @@ from app.models.base import Base, TimestampMixin
 from app.models.organization import Organization
 from app.models.user import User
 from app.models.membership import OrganizationMembership
-from app.models.knowledge import KnowledgeSource, KnowledgeDocument
+from app.models.knowledge import KnowledgeSource, KnowledgeDocument, KnowledgeChunkEmbedding
 from app.models.assistant import Conversation, AssistantMessage
 from app.models.agent import Agent, AgentKnowledgeSource, AgentTool
 from app.models.agent_execution import AgentExecution
@@ -17,6 +17,7 @@ __all__ = [
     "OrganizationMembership",
     "KnowledgeSource",
     "KnowledgeDocument",
+    "KnowledgeChunkEmbedding",
     "Conversation",
     "AssistantMessage",
     "Agent",

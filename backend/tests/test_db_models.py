@@ -35,19 +35,20 @@ EXPECTED_TABLES = {
     "workflow_steps",
     "workflow_executions",
     "audit_logs",
+    "knowledge_chunk_embeddings",
 }
 
 
-def test_all_15_tables_registered_in_metadata() -> None:
-    """Verify that exactly all 15 required tables are registered in SQLAlchemy metadata."""
+def test_all_16_tables_registered_in_metadata() -> None:
+    """Verify that all 16 required tables are registered in SQLAlchemy metadata."""
     registered_tables = set(Base.metadata.tables.keys())
     assert registered_tables == EXPECTED_TABLES
-    assert len(registered_tables) == 15
+    assert len(registered_tables) == 16
 
 
 def test_table_count() -> None:
-    """Verify metadata contains exactly 15 tables."""
-    assert len(Base.metadata.tables) == 15
+    """Verify metadata contains exactly 16 tables."""
+    assert len(Base.metadata.tables) == 16
 
 
 
@@ -91,6 +92,7 @@ def test_timestamp_scoping_correctness() -> None:
         "agent_executions",
         "workflows",
         "workflow_steps",
+        "knowledge_chunk_embeddings",
     ]
     for table_name in dual_timestamp_tables:
         table = Base.metadata.tables[table_name]
@@ -139,3 +141,20 @@ def test_agent_executions_constraints() -> None:
     assert "chk_agent_execution_source" in constraint_names
     assert "started_at" in table.columns
     assert "completed_at" in table.columns
+
+
+def test_knowledge_tenant_ownership_and_dimension_constraints() -> None:
+    """Verify composite tenant ownership constraints and dimension check constraint."""
+    ks_table = Base.metadata.tables["knowledge_sources"]
+    ks_constraints = {c.name for c in ks_table.constraints}
+    assert "uq_knowledge_sources_id_org" in ks_constraints
+
+    kd_table = Base.metadata.tables["knowledge_documents"]
+    kd_constraints = {c.name for c in kd_table.constraints}
+    assert "uq_knowledge_documents_id_org" in kd_constraints
+    assert "fk_knowledge_documents_source_org" in kd_constraints
+
+    kce_table = Base.metadata.tables["knowledge_chunk_embeddings"]
+    kce_constraints = {c.name for c in kce_table.constraints}
+    assert "fk_chunk_embeddings_doc_org" in kce_constraints
+    assert "chk_chunk_embeddings_dimensions_384" in kce_constraints
