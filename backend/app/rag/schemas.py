@@ -24,7 +24,12 @@ class RetrievalChunk(BaseModel):
     organization_id: uuid.UUID = Field(..., description="Tenant organization ID for strict isolation")
     content: str = Field(..., min_length=1, description="Chunk text content")
     metadata: Dict[str, Any] = Field(default_factory=dict, description="Arbitrary chunk metadata")
-    score: float = Field(0.0, ge=0.0, description="Relevance score (higher values indicate greater relevance)")
+    score: float = Field(
+        0.0,
+        ge=-1.0,
+        le=1.0,
+        description="Cosine similarity score in [-1.0, 1.0] (higher values indicate greater relevance)",
+    )
 
     model_config = ConfigDict(extra="ignore")
 

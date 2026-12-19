@@ -8,6 +8,10 @@ class EmbeddingRequest(BaseModel):
     input: str = Field(..., description="Text content to embed")
     model: Optional[str] = Field(None, description="Target embedding model (overrides default)")
     dimensions: Optional[int] = Field(None, ge=1, description="Target vector dimension count")
+    task_type: Optional[str] = Field(
+        None,
+        description="Optional embedding task type (e.g., 'RETRIEVAL_QUERY' or 'RETRIEVAL_DOCUMENT')",
+    )
 
     model_config = ConfigDict(extra="ignore")
 
@@ -52,6 +56,10 @@ class EmbeddingBatchRequest(BaseModel):
     inputs: List[str] = Field(..., min_length=1, description="List of texts to embed")
     model: Optional[str] = Field(None, description="Target embedding model (overrides default)")
     dimensions: Optional[int] = Field(None, ge=1, description="Target vector dimension count")
+    task_type: Optional[str] = Field(
+        None,
+        description="Optional embedding task type (e.g., 'RETRIEVAL_DOCUMENT' or 'RETRIEVAL_QUERY')",
+    )
 
     model_config = ConfigDict(extra="ignore")
 

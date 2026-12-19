@@ -1,11 +1,14 @@
 import uuid
 from datetime import datetime, timezone
 from typing import List, TYPE_CHECKING
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, Integer, String, Text
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, Integer, JSON, String, Text, text
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base, TimestampMixin
+
+# Dialect-agnostic JSON type that compiles as JSONB on PostgreSQL and JSON on SQLite
+JSONType = JSON().with_variant(JSONB, "postgresql")
 
 if TYPE_CHECKING:
     from app.models.organization import Organization
@@ -64,6 +67,12 @@ class AssistantMessage(Base):
     content: Mapped[str] = mapped_column(Text, nullable=False)
     tokens_used: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     latency_ms: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    citations: Mapped[list[dict]] = mapped_column(
+        JSONType,
+        nullable=False,
+        server_default=text("'[]'"),
+        default=list,
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,

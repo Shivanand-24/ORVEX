@@ -12,6 +12,7 @@ from app.llm.errors import (
     RateLimitError,
 )
 from app.llm.gateway import LLMGateway, get_llm_gateway
+from app.llm.providers.gemini import GeminiLLMProvider
 from app.llm.providers.mock import MockLLMProvider
 from app.llm.providers.openai import OpenAIProvider
 from app.llm.schemas import LLMMessage, LLMRequest, LLMResponse, LLMUsage
@@ -166,26 +167,120 @@ async def test_llm_gateway_resolution_claude_fallback_llm_api_key():
 async def test_llm_gateway_resolution_gemini():
     custom_settings = Settings(
         LLM_PROVIDER="gemini",
-        LLM_MODEL="gemini-3-flash-preview",
+        LLM_MODEL="gemini-3.8-flash",
         GEMINI_API_KEY="sk-gemini-test-key",
     )
     gateway = LLMGateway(settings=custom_settings)
+    assert isinstance(gateway._provider, GeminiLLMProvider)
+    assert gateway._provider.api_key == "sk-gemini-test-key"
     meta = gateway.get_metadata()
     assert meta.name == "gemini"
-    assert meta.default_model == "gemini-3-flash-preview"
+    assert meta.default_model == "gemini-3.8-flash"
 
 
 @pytest.mark.anyio
-async def test_llm_gateway_resolution_gemini_fallback_llm_api_key():
+async def test_llm_gateway_gemini_does_not_fallback_to_llm_api_key():
     custom_settings = Settings(
-        LLM_PROVIDER="google",
-        LLM_MODEL="gemini-2.0-flash",
-        LLM_API_KEY="sk-generic-gemini-key",
+        LLM_PROVIDER="gemini",
+        LLM_MODEL="gemini-3.8-flash",
+        GEMINI_API_KEY=None,
+        LLM_API_KEY="sk-generic-should-not-be-used",
     )
     gateway = LLMGateway(settings=custom_settings)
-    meta = gateway.get_metadata()
-    assert meta.name == "gemini"
-    assert meta.default_model == "gemini-2.0-flash"
+    assert isinstance(gateway._provider, GeminiLLMProvider)
+    assert gateway._provider.api_key is None
+    with pytest.raises(ConfigurationError, match="missing credentials"):
+        await gateway.generate(LLMRequest(messages=[LLMMessage(role="user", content="Hi")]))
+
+
+@pytest.mark.anyio
+async def test_llm_gateway_custom_provider_with_explicit_settings_model_precedence():
+    custom_provider = MockLLMProvider(default_model="provider-default")
+    custom_settings = Settings(LLM_PROVIDER="mock", LLM_MODEL="settings-configured-model")
+    gateway = LLMGateway(provider=custom_provider, settings=custom_settings)
+
+    # Configured settings.LLM_MODEL is respected when no request.model override is given
+    resp_settings = await gateway.generate(LLMRequest(messages=[LLMMessage(role="user", content="Hello")]))
+    assert resp_settings.model == "settings-configured-model"
+
+    # Explicit request.model has highest priority
+    resp_explicit = await gateway.generate(
+        LLMRequest(messages=[LLMMessage(role="user", content="Hello")], model="explicit-request-model")
+    )
+    assert resp_explicit.model == "explicit-request-model"
+
+
+@pytest.mark.anyio
+async def test_llm_gateway_gemini_rejects_openai_compat_base_url():
+    custom_settings = Settings(
+        LLM_PROVIDER="gemini",
+        LLM_MODEL="gemini-3.8-flash",
+        GEMINI_API_KEY="sk-gemini-test-key",
+        LLM_API_BASE_URL="https://generativelanguage.googleapis.com/v1beta/openai/",
+    )
+    with pytest.raises(ConfigurationError, match="OpenAI-compatible base URL"):
+        LLMGateway(settings=custom_settings)
+
+
+@pytest.mark.anyio
+async def test_llm_gateway_to_native_gemini_end_to_end_mocked():
+    captured: dict = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["url"] = str(request.url)
+        captured["x_goog_api_key"] = request.headers.get("x-goog-api-key")
+        return httpx.Response(
+            200,
+            json={
+                "candidates": [
+                    {"content": {"parts": [{"text": "Gateway Gemini OK"}]}, "finishReason": "STOP"}
+                ],
+                "usageMetadata": {"promptTokenCount": 4, "candidatesTokenCount": 3, "totalTokenCount": 7},
+            },
+        )
+
+    custom_settings = Settings(
+        LLM_PROVIDER="gemini",
+        LLM_MODEL="gemini-3.8-flash",
+        GEMINI_API_KEY="sk-gateway-gemini-key",
+    )
+    gateway = LLMGateway(settings=custom_settings)
+    assert isinstance(gateway._provider, GeminiLLMProvider)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        gateway._provider._client = client
+        resp = await gateway.generate(LLMRequest(messages=[LLMMessage(role="user", content="Hello")]))
+
+    assert resp.content == "Gateway Gemini OK"
+    assert resp.provider == "gemini"
+    assert resp.model == "gemini-3.8-flash"
+    assert captured["url"].endswith("/models/gemini-3.8-flash:generateContent")
+    assert captured["x_goog_api_key"] == "sk-gateway-gemini-key"
+
+
+@pytest.mark.anyio
+async def test_openai_provider_safe_diagnostic_logging(caplog: pytest.LogCaptureFixture):
+    secret_key = "sk-openai-secret-never-log"
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            503,
+            json={"error": {"message": "Upstream OpenAI overloaded", "code": "server_overloaded"}},
+            headers={"Retry-After": "7", "x-request-id": "oai-req-777"},
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        provider = OpenAIProvider(api_key=secret_key, client=client)
+        with caplog.at_level("WARNING"):
+            with pytest.raises(ProviderUnavailableError):
+                await provider.generate(LLMRequest(messages=[LLMMessage(role="user", content="Secret prompt")]))
+
+    assert secret_key not in caplog.text
+    assert "Secret prompt" not in caplog.text
+    assert "status=503" in caplog.text
+    assert "retry_after=7" in caplog.text
+    assert "request_id=oai-req-777" in caplog.text
+    assert "Upstream OpenAI overloaded" in caplog.text
 
 
 def test_llm_gateway_unsupported_provider():

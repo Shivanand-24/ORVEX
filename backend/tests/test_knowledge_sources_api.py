@@ -1,6 +1,23 @@
 import uuid
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.config import settings
+from tests.conftest import TEST_AUTH_SECRET, ensure_admin_user_and_headers
+
+
+@pytest.fixture(autouse=True)
+async def _authenticate_client(
+    client: TestClient,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(settings, "AUTH_SECRET_KEY", TEST_AUTH_SECRET)
+    _, headers = await ensure_admin_user_and_headers(
+        db_session, email="ks-tester@example.com", full_name="KS Tester"
+    )
+    client.headers.update(headers)
 
 
 @pytest.mark.anyio
@@ -35,8 +52,7 @@ async def test_create_knowledge_source_nonexistent_org(client: TestClient):
         "/api/v1/knowledge/sources",
         json={"organization_id": random_org_id, "name": "Orphan Source"},
     )
-    assert res.status_code == 404
-    assert "not found" in res.json()["detail"].lower()
+    assert res.status_code == 403
 
 
 @pytest.mark.anyio
@@ -64,13 +80,9 @@ async def test_list_knowledge_sources(client: TestClient):
     client.post("/api/v1/knowledge/sources", json={"organization_id": org1_id, "name": "Source 1B"})
     client.post("/api/v1/knowledge/sources", json={"organization_id": org2_id, "name": "Source 2A"})
 
-    # List all
-    all_res = client.get("/api/v1/knowledge/sources")
-    assert all_res.status_code == 200
-    all_names = [s["name"] for s in all_res.json()]
-    assert "Source 1A" in all_names
-    assert "Source 1B" in all_names
-    assert "Source 2A" in all_names
+    # Missing organization_id is rejected
+    no_org_res = client.get("/api/v1/knowledge/sources")
+    assert no_org_res.status_code == 400
 
     # List filtered by org1
     org1_sources_res = client.get(f"/api/v1/knowledge/sources?organization_id={org1_id}")
@@ -89,7 +101,7 @@ async def test_get_knowledge_source_by_id(client: TestClient):
     source_res = client.post("/api/v1/knowledge/sources", json={"organization_id": org_id, "name": "Handbook"})
     source_id = source_res.json()["id"]
 
-    res = client.get(f"/api/v1/knowledge/sources/{source_id}")
+    res = client.get(f"/api/v1/knowledge/sources/{source_id}?organization_id={org_id}")
     assert res.status_code == 200
     assert res.json()["name"] == "Handbook"
     assert res.json()["id"] == source_id
@@ -97,8 +109,10 @@ async def test_get_knowledge_source_by_id(client: TestClient):
 
 @pytest.mark.anyio
 async def test_get_knowledge_source_not_found(client: TestClient):
+    org_res = client.post("/api/v1/organizations", json={"name": "NF Org", "slug": "nf-org"})
+    org_id = org_res.json()["id"]
     random_id = str(uuid.uuid4())
-    res = client.get(f"/api/v1/knowledge/sources/{random_id}")
+    res = client.get(f"/api/v1/knowledge/sources/{random_id}?organization_id={org_id}")
     assert res.status_code == 404
 
 
@@ -111,7 +125,7 @@ async def test_update_knowledge_source(client: TestClient):
     source_id = source_res.json()["id"]
 
     patch_res = client.patch(
-        f"/api/v1/knowledge/sources/{source_id}",
+        f"/api/v1/knowledge/sources/{source_id}?organization_id={org_id}",
         json={"name": "New Name", "description": "Updated Description"},
     )
     assert patch_res.status_code == 200
@@ -127,11 +141,11 @@ async def test_delete_knowledge_source(client: TestClient):
     source_res = client.post("/api/v1/knowledge/sources", json={"organization_id": org_id, "name": "To Delete"})
     source_id = source_res.json()["id"]
 
-    del_res = client.delete(f"/api/v1/knowledge/sources/{source_id}")
+    del_res = client.delete(f"/api/v1/knowledge/sources/{source_id}?organization_id={org_id}")
     assert del_res.status_code == 204
 
     # Verify deleted
-    get_res = client.get(f"/api/v1/knowledge/sources/{source_id}")
+    get_res = client.get(f"/api/v1/knowledge/sources/{source_id}?organization_id={org_id}")
     assert get_res.status_code == 404
 
 

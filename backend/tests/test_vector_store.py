@@ -63,6 +63,8 @@ async def sample_doc(
         file_type="pdf",
         storage_path="/docs/handbook.pdf",
         size_bytes=1024,
+        processing_status="processed",
+        indexing_status="indexed",
     )
     db_session.add(doc)
     await db_session.flush()
@@ -754,6 +756,8 @@ class TestPGVectorRepository:
                     file_type="pdf",
                     storage_path="/docs/a.pdf",
                     size_bytes=64,
+                    processing_status="processed",
+                    indexing_status="indexed",
                 )
                 session.add(doc_a)
                 await session.flush()
@@ -785,6 +789,8 @@ class TestPGVectorRepository:
                     file_type="pdf",
                     storage_path="/docs/c.pdf",
                     size_bytes=64,
+                    processing_status="processed",
+                    indexing_status="indexed",
                 )
                 session.add(doc_c)
                 await session.flush()
@@ -955,6 +961,8 @@ class TestPGVectorEnvironmentDetection:
                         file_type="text",
                         storage_path="/test/pg_test.txt",
                         size_bytes=128,
+                        processing_status="processed",
+                        indexing_status="indexed",
                     )
                     pg_session.add(doc)
                     await pg_session.flush()
@@ -1011,3 +1019,99 @@ class TestPGVectorEnvironmentDetection:
             pytest.skip(f"Could not run PostgreSQL integration test: {exc}")
         finally:
             await engine.dispose()
+
+
+class TestIndexingStatusAndNegativeScore:
+    @pytest.mark.anyio
+    async def test_search_similar_excludes_non_indexed_documents(
+        self,
+        db_session: AsyncSession,
+        sample_org: Organization,
+    ):
+        source = KnowledgeSource(organization_id=sample_org.id, name="Status Filter Source")
+        db_session.add(source)
+        await db_session.flush()
+
+        statuses = ["not_indexed", "indexing", "index_failed", "indexed"]
+        docs = {}
+        for st in statuses:
+            doc = KnowledgeDocument(
+                organization_id=sample_org.id,
+                source_id=source.id,
+                name=f"doc_{st}.txt",
+                file_type="TXT",
+                storage_path=f"/docs/{st}.txt",
+                size_bytes=100,
+                processing_status="processed" if st != "not_indexed" else "pending",
+                indexing_status=st,
+            )
+            db_session.add(doc)
+            await db_session.flush()
+            docs[st] = doc
+
+        repo = PGVectorRepository()
+        vec = [1.0] + [0.0] * 383
+        for st, doc in docs.items():
+            await repo.insert_embedding(
+                session=db_session,
+                organization_id=sample_org.id,
+                knowledge_document_id=doc.id,
+                chunk_id=uuid.uuid4(),
+                embedding=vec,
+                chunk_metadata={"content": f"chunk for {st}", "source_id": str(source.id)},
+            )
+        await db_session.commit()
+
+        # Unfiltered search only returns 'indexed'
+        results = await repo.search_similar(
+            session=db_session,
+            organization_id=sample_org.id,
+            query_vector=vec,
+            top_k=10,
+        )
+        assert len(results) == 1
+        assert results[0][0].knowledge_document_id == docs["indexed"].id
+
+        # Filtered by source_ids and document_ids still excludes non-indexed
+        filtered = await repo.search_similar(
+            session=db_session,
+            organization_id=sample_org.id,
+            query_vector=vec,
+            top_k=10,
+            source_ids=[source.id],
+            document_ids=[d.id for d in docs.values()],
+        )
+        assert len(filtered) == 1
+        assert filtered[0][0].knowledge_document_id == docs["indexed"].id
+
+    @pytest.mark.anyio
+    async def test_search_and_retrieve_preserves_negative_cosine_similarity(
+        self,
+        db_session: AsyncSession,
+        sample_org: Organization,
+        sample_doc: KnowledgeDocument,
+    ):
+        repo = PGVectorRepository()
+        stored_vec = [-1.0] + [0.0] * 383
+        query_vec = [1.0] + [0.0] * 383
+        cid = uuid.uuid4()
+
+        await repo.insert_embedding(
+            session=db_session,
+            organization_id=sample_org.id,
+            knowledge_document_id=sample_doc.id,
+            chunk_id=cid,
+            embedding=stored_vec,
+            chunk_metadata={"content": "opposite direction vector", "source_id": str(sample_doc.source_id)},
+        )
+        await db_session.commit()
+
+        chunks = await repo.search_and_retrieve(
+            session=db_session,
+            request=RetrievalRequest(organization_id=sample_org.id, query="test", top_k=5),
+            query_vector=query_vec,
+            similarity_threshold=None,
+        )
+        assert len(chunks) == 1
+        assert chunks[0].chunk_id == cid
+        assert chunks[0].score == -1.0

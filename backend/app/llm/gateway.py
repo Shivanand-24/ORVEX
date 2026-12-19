@@ -5,15 +5,12 @@ from app.core.config import Settings, settings as default_settings
 from app.llm.errors import ConfigurationError
 from app.llm.interfaces import BaseLLMProvider
 from app.llm.providers.claude import ClaudeProvider
+from app.llm.providers.gemini import DEFAULT_GEMINI_MODEL, GeminiLLMProvider
 from app.llm.providers.mock import MockLLMProvider
 from app.llm.providers.openai import OpenAIProvider
 from app.llm.schemas import LLMRequest, LLMResponse, ProviderMetadata
 
 logger = logging.getLogger(__name__)
-
-
-DEFAULT_GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
-DEFAULT_GEMINI_MODEL = "gemini-3-flash-preview"
 
 
 class LLMGateway:
@@ -24,6 +21,8 @@ class LLMGateway:
         provider: Optional[BaseLLMProvider] = None,
         settings: Optional[Settings] = None,
     ) -> None:
+        self._settings_explicit = settings is not None
+        self._provider_injected = provider is not None
         self._settings = settings or default_settings
         self._provider = provider or self._resolve_provider(self._settings)
 
@@ -56,17 +55,15 @@ class LLMGateway:
             )
 
         if provider_name in ("gemini", "google"):
-            api_key = settings.GEMINI_API_KEY or settings.LLM_API_KEY
-            base_url = settings.LLM_API_BASE_URL or DEFAULT_GEMINI_BASE_URL
+            api_key = settings.GEMINI_API_KEY
             model = settings.LLM_MODEL
             if not model or model == "gpt-4o-mini":
                 model = DEFAULT_GEMINI_MODEL
-            return OpenAIProvider(
+            return GeminiLLMProvider(
                 api_key=api_key,
-                base_url=base_url,
+                base_url=settings.LLM_API_BASE_URL,
                 default_model=model,
                 timeout=settings.LLM_TIMEOUT_SECONDS,
-                provider_name="gemini",
             )
 
         raise ConfigurationError(
@@ -76,7 +73,11 @@ class LLMGateway:
 
     async def generate(self, request: LLMRequest) -> LLMResponse:
         """Executes a generation request through the configured provider with defaults."""
-        effective_model = request.model or self._settings.LLM_MODEL
+        provider_default_model = self._provider.get_metadata().default_model
+        if self._provider_injected and self._settings_explicit:
+            effective_model = request.model or self._settings.LLM_MODEL or provider_default_model
+        else:
+            effective_model = request.model or provider_default_model or self._settings.LLM_MODEL
         effective_temp = request.temperature if request.temperature is not None else self._settings.LLM_TEMPERATURE
         effective_max_tokens = request.max_tokens if request.max_tokens is not None else self._settings.LLM_MAX_TOKENS
 

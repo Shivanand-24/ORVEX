@@ -18,6 +18,7 @@ class MessageRepository:
         content: str,
         tokens_used: int = 0,
         latency_ms: int = 0,
+        citations: list[dict] | None = None,
     ) -> AssistantMessage:
         message = AssistantMessage(
             conversation_id=conversation_id,
@@ -25,6 +26,7 @@ class MessageRepository:
             content=content,
             tokens_used=tokens_used,
             latency_ms=latency_ms,
+            citations=list(citations) if citations is not None else [],
         )
         db.add(message)
         await db.flush()

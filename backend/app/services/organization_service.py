@@ -4,6 +4,7 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import ConflictError, NotFoundError
+from app.models.membership import OrganizationMembership
 from app.models.organization import Organization
 from app.repositories.organization_repository import organization_repository
 from app.schemas.organization import OrganizationCreate, OrganizationUpdate
@@ -19,7 +20,10 @@ class OrganizationService:
     """Business logic for Organization management."""
 
     async def create_organization(
-        self, db: AsyncSession, schema: OrganizationCreate
+        self,
+        db: AsyncSession,
+        schema: OrganizationCreate,
+        creator_user_id: UUID | None = None,
     ) -> Organization:
         name = schema.name.strip()
         slug = schema.slug.strip() if schema.slug else slugify(name)
@@ -29,10 +33,22 @@ class OrganizationService:
         if existing:
             raise ConflictError(f"Organization with slug '{slug}' already exists.")
 
-        org = await organization_repository.create(db, name=name, slug=slug)
-        await db.commit()
-        await db.refresh(org)
-        return org
+        try:
+            org = await organization_repository.create(db, name=name, slug=slug)
+            if creator_user_id is not None:
+                db.add(
+                    OrganizationMembership(
+                        organization_id=org.id,
+                        user_id=creator_user_id,
+                        role="admin",
+                    )
+                )
+            await db.commit()
+            await db.refresh(org)
+            return org
+        except Exception:
+            await db.rollback()
+            raise
 
     async def list_organizations(
         self, db: AsyncSession, skip: int = 0, limit: int = 100

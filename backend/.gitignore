@@ -35,6 +35,9 @@ env/
 .env.local
 .env.*.local
 
+# Uploaded document storage
+/storage/documents/
+
 # Testing and coverage
 .pytest_cache/
 .coverage
@@ -47,3 +50,5 @@ htmlcov/
 .idea/
 *.swp
 *.swo
+
+

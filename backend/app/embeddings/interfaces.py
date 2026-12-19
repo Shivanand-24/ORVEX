@@ -27,6 +27,7 @@ class BaseEmbeddingProvider(ABC):
                 input=text,
                 model=request.model,
                 dimensions=request.dimensions,
+                task_type=request.task_type,
             )
             resp = await self.embed(single_req)
             embeddings.append(resp.embedding)

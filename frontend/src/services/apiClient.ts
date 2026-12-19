@@ -63,6 +63,9 @@ export interface ApiKnowledgeDocument {
   status: 'Pending' | 'Processing' | 'Processed' | 'Failed';
   readiness: 'NotIndexed' | 'Indexing' | 'Indexed' | 'IndexFailed';
   summary?: string | null;
+  content_hash?: string | null;
+  error_message?: string | null;
+  chunk_count?: number;
   created_at: string;
   updated_at: string;
 }
@@ -77,6 +80,16 @@ export interface ApiConversation {
   message_count?: number;
 }
 
+export interface ApiCitation {
+  chunk_id: string;
+  document_id: string;
+  document_name: string;
+  source_id: string;
+  source_name: string;
+  score: number;
+  snippet: string;
+}
+
 export interface ApiAssistantMessage {
   id: string;
   conversation_id: string;
@@ -84,6 +97,7 @@ export interface ApiAssistantMessage {
   content: string;
   tokens_used: number;
   latency_ms: number;
+  citations?: ApiCitation[];
   created_at: string;
 }
 
@@ -272,6 +286,32 @@ export const apiClient = {
     return response.json();
   },
 
+  async postFormData<T>(endpoint: string, formData: FormData, options?: RequestInit): Promise<T> {
+    const response = await fetch(`${API_BASE_URL}${endpoint}`, {
+      method: 'POST',
+      headers: {
+        ...options?.headers,
+      },
+      body: formData,
+      ...options,
+    });
+
+    if (!response.ok) {
+      let detail = `${response.status} ${response.statusText}`;
+      try {
+        const errBody = await response.json();
+        if (errBody?.detail) {
+          detail = errBody.detail;
+        }
+      } catch {
+        // ignore non-JSON error body
+      }
+      throw new Error(detail);
+    }
+
+    return response.json();
+  },
+
   async patch<T>(endpoint: string, body: unknown, options?: RequestInit): Promise<T> {
     const response = await fetch(`${API_BASE_URL}${endpoint}`, {
       method: 'PATCH',
@@ -428,6 +468,22 @@ export const apiClient = {
         const qs = params?.organization_id ? `?organization_id=${encodeURIComponent(params.organization_id)}` : '';
         return apiClient.delete(`/knowledge/documents/${documentId}${qs}`);
       },
+      upload: (sourceId: string, organizationId: string, file: File, title?: string) => {
+        const formData = new FormData();
+        formData.append('file', file);
+        if (title && title.trim()) {
+          formData.append('title', title.trim());
+        }
+        return apiClient.postFormData<ApiKnowledgeDocument>(
+          `/knowledge/sources/${sourceId}/documents/upload?organization_id=${encodeURIComponent(organizationId)}`,
+          formData
+        );
+      },
+      reindex: (documentId: string, organizationId: string) =>
+        apiClient.post<ApiKnowledgeDocument>(
+          `/knowledge/documents/${documentId}/reindex?organization_id=${encodeURIComponent(organizationId)}`,
+          {}
+        ),
     },
   },
 

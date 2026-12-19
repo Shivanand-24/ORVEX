@@ -1,8 +1,13 @@
+import logging
+from pathlib import Path
 from typing import Sequence
 from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.core.errors import BadRequestError, NotFoundError
+
+logger = logging.getLogger(__name__)
 from app.models.knowledge import KnowledgeDocument
 from app.repositories.knowledge_document_repository import knowledge_document_repository
 from app.repositories.knowledge_source_repository import knowledge_source_repository
@@ -166,8 +171,25 @@ class KnowledgeDocumentService:
         organization_id: UUID | None = None,
     ) -> None:
         doc = await self.get_document(db, document_id, organization_id=organization_id)
+        storage_path = doc.storage_path
         await knowledge_document_repository.delete(db, doc)
         await db.commit()
+        self._delete_stored_file(storage_path)
+
+    @staticmethod
+    def _delete_stored_file(storage_path: str) -> None:
+        if not storage_path or storage_path.startswith("storage://"):
+            return
+        try:
+            root = Path(settings.DOCUMENT_STORAGE_DIR).resolve()
+            target = Path(storage_path).resolve()
+            if root in target.parents and target.is_file():
+                target.unlink()
+                parent = target.parent
+                if parent != root and parent.is_dir() and not any(parent.iterdir()):
+                    parent.rmdir()
+        except OSError as exc:
+            logger.warning("Failed to clean up stored document file %s: %s", storage_path, exc)
 
 
 knowledge_document_service = KnowledgeDocumentService()

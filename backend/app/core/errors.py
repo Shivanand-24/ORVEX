@@ -35,6 +35,20 @@ class BadRequestError(AppException):
         super().__init__(status_code=400, detail=detail)
 
 
+class UnauthorizedError(AppException):
+    """Authentication required or invalid credentials exception (HTTP 401)."""
+
+    def __init__(self, detail: str = "Authentication required") -> None:
+        super().__init__(status_code=401, detail=detail)
+
+
+class ForbiddenError(AppException):
+    """Insufficient permissions for requested resource exception (HTTP 403)."""
+
+    def __init__(self, detail: str = "Insufficient permissions") -> None:
+        super().__init__(status_code=403, detail=detail)
+
+
 def setup_exception_handlers(app: FastAPI) -> None:
     """Registers global exception handlers to return consistent JSON error responses."""
 

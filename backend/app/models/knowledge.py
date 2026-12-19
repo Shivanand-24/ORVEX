@@ -92,6 +92,11 @@ class KnowledgeDocument(Base, TimestampMixin):
         String(50), nullable=False, default="not_indexed"
     )
     summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    content_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    chunk_count: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, default=0, server_default=text("0")
+    )
 
     # Table constraints and indexes
     __table_args__ = (
@@ -103,6 +108,14 @@ class KnowledgeDocument(Base, TimestampMixin):
             name="fk_knowledge_documents_source_org",
         ),
         Index("idx_documents_status", "source_id", "processing_status", "indexing_status"),
+        Index(
+            "uq_documents_source_hash_not_null",
+            "source_id",
+            "content_hash",
+            unique=True,
+            sqlite_where=text("content_hash IS NOT NULL"),
+            postgresql_where=text("content_hash IS NOT NULL"),
+        ),
     )
 
     # Relationships

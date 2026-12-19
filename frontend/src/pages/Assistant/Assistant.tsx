@@ -2,7 +2,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Bot,
   Building2,
+  ChevronDown,
+  ChevronUp,
   Database,
+  FileText,
   MessageSquare,
   Plus,
   Send,
@@ -13,9 +16,14 @@ import {
   Zap,
 } from "lucide-react";
 import { apiClient } from "../../services/apiClient";
-import type { ApiOrganization } from "../../services/apiClient";
+import type { ApiCitation, ApiOrganization } from "../../services/apiClient";
 import { toastService } from "../../services/toastService";
-import type { AssistantMessage, Conversation, MessageRole } from "../../types/assistant";
+import type {
+  AssistantCitation,
+  AssistantMessage,
+  Conversation,
+  MessageRole,
+} from "../../types/assistant";
 
 const SUGGESTED_PROMPTS = [
   {
@@ -68,6 +76,19 @@ function formatDate(isoString: string): string {
   }
 }
 
+function mapApiCitations(citations?: ApiCitation[]): AssistantCitation[] {
+  if (!Array.isArray(citations)) return [];
+  return citations.map((c) => ({
+    chunk_id: c.chunk_id,
+    document_id: c.document_id,
+    document_name: c.document_name,
+    source_id: c.source_id,
+    source_name: c.source_name,
+    score: c.score,
+    snippet: c.snippet,
+  }));
+}
+
 let optimisticSeq = 0;
 function createOptimisticUserMessage(content: string): AssistantMessage {
   optimisticSeq += 1;
@@ -92,6 +113,7 @@ function Assistant() {
   const [inputText, setInputText] = useState("");
   const [conversationToDelete, setConversationToDelete] = useState<Conversation | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [expandedCitations, setExpandedCitations] = useState<Record<string, boolean>>({});
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -194,6 +216,7 @@ function Assistant() {
             createdAt: formatTime(m.created_at),
             tokensUsed: m.tokens_used,
             latencyMs: m.latency_ms,
+            citations: mapApiCitations(m.citations),
           }))
         );
       } catch (err) {
@@ -418,6 +441,7 @@ function Assistant() {
         createdAt: formatTime(response.user_message.created_at),
         tokensUsed: response.user_message.tokens_used,
         latencyMs: response.user_message.latency_ms,
+        citations: mapApiCitations(response.user_message.citations),
       };
 
       const persistedAssistantMsg: AssistantMessage = {
@@ -427,6 +451,7 @@ function Assistant() {
         createdAt: formatTime(response.assistant_message.created_at),
         tokensUsed: response.assistant_message.tokens_used,
         latencyMs: response.assistant_message.latency_ms,
+        citations: mapApiCitations(response.assistant_message.citations),
       };
 
       setMessages((prev) => [
@@ -476,6 +501,14 @@ function Assistant() {
     } finally {
       setIsThinking(false);
     }
+  };
+
+  const toggleCitation = (messageId: string, chunkId: string) => {
+    const key = `${messageId}:${chunkId}`;
+    setExpandedCitations((prev) => ({
+      ...prev,
+      [key]: !prev[key],
+    }));
   };
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -666,29 +699,67 @@ function Assistant() {
                       {formatMessageText(msg.content)}
                     </div>
 
-                    {msg.role === "assistant" && (
-                      <div
-                        style={{
-                          marginTop: "6px",
-                          display: "inline-flex",
-                          alignItems: "center",
-                          gap: "8px",
-                          fontSize: "11px",
-                          color: "#59615D",
-                          background: "#E4F1EF",
-                          padding: "3px 8px",
-                          borderRadius: "4px",
-                          border: "1px solid rgba(14, 107, 99, 0.25)",
-                        }}
-                      >
-                        <Database size={12} style={{ color: "#0E6B63" }} />
-                        <span>
-                          {msg.tokensUsed !== undefined && msg.tokensUsed > 0
-                            ? `Tokens: ${msg.tokensUsed} • Latency: ${msg.latencyMs ?? 0}ms`
-                            : "Sources: Company Handbook & Product Docs • RAG Confidence: 98.4%"}
-                        </span>
-                      </div>
-                    )}
+                    {msg.role === "assistant" &&
+                      msg.citations &&
+                      msg.citations.length > 0 && (
+                        <div className="message-citations" aria-label="Retrieved knowledge sources">
+                          <div className="citations-header">
+                            <Database size={12} />
+                            <span>
+                              Sources ({msg.citations.length})
+                            </span>
+                          </div>
+                          <div className="citations-list">
+                            {msg.citations.map((citation) => {
+                              const expandKey = `${msg.id}:${citation.chunk_id}`;
+                              const isExpanded = Boolean(expandedCitations[expandKey]);
+                              return (
+                                <div key={citation.chunk_id} className="citation-item">
+                                  <button
+                                    type="button"
+                                    className="citation-pill"
+                                    onClick={() => toggleCitation(msg.id, citation.chunk_id)}
+                                    aria-expanded={isExpanded}
+                                    aria-label={`${isExpanded ? "Collapse" : "Expand"} citation from ${citation.document_name} (${citation.source_name}), similarity ${citation.score.toFixed(2)}`}
+                                  >
+                                    <FileText size={12} className="citation-pill-icon" />
+                                    <span className="citation-doc-name" title={citation.document_name}>
+                                      {citation.document_name}
+                                    </span>
+                                    <span className="citation-source-name" title={citation.source_name}>
+                                      {citation.source_name}
+                                    </span>
+                                    <span className="citation-score">
+                                      Similarity {citation.score.toFixed(2)}
+                                    </span>
+                                    {isExpanded ? (
+                                      <ChevronUp size={12} className="citation-chevron" />
+                                    ) : (
+                                      <ChevronDown size={12} className="citation-chevron" />
+                                    )}
+                                  </button>
+                                  {isExpanded && citation.snippet && (
+                                    <div className="citation-snippet">
+                                      {citation.snippet}
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+
+                    {msg.role === "assistant" &&
+                      msg.tokensUsed !== undefined &&
+                      msg.tokensUsed > 0 && (
+                        <div className="message-meta-badge">
+                          <Database size={12} style={{ color: "#0E6B63" }} />
+                          <span>
+                            Tokens: {msg.tokensUsed} • Latency: {msg.latencyMs ?? 0}ms
+                          </span>
+                        </div>
+                      )}
 
                     <span className="message-time">{msg.createdAt}</span>
                   </div>

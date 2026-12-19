@@ -11,6 +11,7 @@ from app.llm.errors import (
     RateLimitError,
 )
 from app.llm.interfaces import BaseLLMProvider
+from app.llm.providers.base import extract_safe_http_error_diagnostics
 from app.llm.schemas import LLMRequest, LLMResponse, LLMUsage, ProviderMetadata
 
 logger = logging.getLogger(__name__)
@@ -104,35 +105,40 @@ class OpenAIProvider(BaseLLMProvider):
 
         except httpx.HTTPStatusError as exc:
             status = exc.response.status_code
-            logger.warning("LLM provider returned HTTP status %d for model %s", status, target_model)
+            diagnostics = extract_safe_http_error_diagnostics(exc.response)
+            logger.warning(
+                "LLM provider HTTP error for model %s (%s)",
+                target_model,
+                diagnostics,
+            )
 
             if status in (401, 403):
                 raise ConfigurationError(
                     detail="AI service authentication failed.",
-                    internal_error=f"Provider rejected API key with HTTP {status}.",
+                    internal_error=f"Provider rejected API key ({diagnostics}).",
                 ) from exc
 
             if status == 429:
                 raise RateLimitError(
                     detail="AI service rate limit exceeded. Please retry shortly.",
-                    internal_error=f"Rate limited by provider with HTTP {status}.",
+                    internal_error=f"Rate limited by provider ({diagnostics}).",
                 ) from exc
 
             if status in (400, 422):
                 raise ProviderRequestError(
                     detail="AI request could not be processed by the provider.",
-                    internal_error=f"Invalid request rejected with HTTP {status}.",
+                    internal_error=f"Invalid request rejected ({diagnostics}).",
                 ) from exc
 
             if status >= 500:
                 raise ProviderUnavailableError(
                     detail="AI service is temporarily unavailable. Please try again later.",
-                    internal_error=f"Provider server error with HTTP {status}.",
+                    internal_error=f"Provider server error ({diagnostics}).",
                 ) from exc
 
             raise ProviderRequestError(
                 detail="AI request could not be processed by the provider.",
-                internal_error=f"HTTP status {status}",
+                internal_error=f"HTTP error ({diagnostics})",
             ) from exc
 
         except Exception as exc:

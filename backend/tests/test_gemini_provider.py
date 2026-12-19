@@ -9,9 +9,12 @@ from app.llm.errors import (
     ProviderUnavailableError,
     RateLimitError,
 )
-from app.llm.gateway import DEFAULT_GEMINI_BASE_URL, DEFAULT_GEMINI_MODEL, LLMGateway
+from app.llm.gateway import DEFAULT_GEMINI_MODEL, LLMGateway
+from app.llm.providers.gemini import GeminiLLMProvider
 from app.llm.providers.openai import OpenAIProvider
 from app.llm.schemas import LLMMessage, LLMRequest, LLMResponse
+
+DEFAULT_GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
 
 
 # ==========================================
@@ -55,14 +58,16 @@ async def test_gemini_provider_resolution_google_alias():
 
 
 @pytest.mark.anyio
-async def test_gemini_provider_resolution_fallback_llm_api_key():
+async def test_gemini_provider_resolution_does_not_fallback_to_llm_api_key():
     custom_settings = Settings(
         LLM_PROVIDER="gemini",
         LLM_API_KEY="sk-generic-fallback-key",
     )
     gateway = LLMGateway(settings=custom_settings)
-    meta = gateway.get_metadata()
-    assert meta.name == "gemini"
+    assert isinstance(gateway._provider, GeminiLLMProvider)
+    assert gateway._provider.api_key is None
+    with pytest.raises(ConfigurationError, match="missing credentials"):
+        await gateway.generate(LLMRequest(messages=[LLMMessage(role="user", content="Hi")]))
 
 
 # ==========================================

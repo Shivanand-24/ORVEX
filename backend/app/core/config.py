@@ -1,7 +1,18 @@
 import json
 from typing import List, Union
-from pydantic import field_validator
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+_INSECURE_AUTH_SECRETS = {
+    "changeme",
+    "change-me",
+    "secret",
+    "dev-secret",
+    "development",
+    "default",
+    "orvex-secret",
+    "password",
+}
 
 
 class Settings(BaseSettings):
@@ -35,6 +46,53 @@ class Settings(BaseSettings):
     EMBEDDING_PROVIDER: str = "mock"
     EMBEDDING_MODEL: str = "mock-embedding"
     EMBEDDING_DIMENSIONS: int = 384
+
+    # Document Ingestion Configuration
+    DOCUMENT_STORAGE_DIR: str = "./storage/documents"
+    MAX_UPLOAD_SIZE_BYTES: int = 10 * 1024 * 1024  # 10 MB
+    ALLOWED_DOCUMENT_EXTENSIONS: Union[List[str], str] = ["txt", "md", "pdf", "docx"]
+
+    # RAG Retrieval Configuration
+    RAG_TOP_K: int = 5
+    RAG_SIMILARITY_THRESHOLD: float = 0.25
+
+    # Authentication Foundation Configuration
+    AUTH_SECRET_KEY: Union[str, None] = None
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 60
+
+    @field_validator("ACCESS_TOKEN_EXPIRE_MINUTES")
+    @classmethod
+    def validate_access_token_expire_minutes(cls, v: int) -> int:
+        if v <= 0:
+            raise ValueError("ACCESS_TOKEN_EXPIRE_MINUTES must be greater than 0.")
+        return v
+
+    @model_validator(mode="after")
+    def validate_production_auth_settings(self) -> "Settings":
+        env = (self.APP_ENV or "development").strip().lower()
+        if env in ("production", "prod"):
+            secret = (self.AUTH_SECRET_KEY or "").strip()
+            if not secret:
+                raise ValueError(
+                    "AUTH_SECRET_KEY must be configured in production."
+                )
+            if secret.lower() in _INSECURE_AUTH_SECRETS or len(secret) < 32:
+                raise ValueError(
+                    "AUTH_SECRET_KEY is insecure or too short for production (minimum 32 characters)."
+                )
+        return self
+
+    @field_validator("ALLOWED_DOCUMENT_EXTENSIONS", mode="before")
+    @classmethod
+    def parse_allowed_extensions(cls, v: Union[str, List[str]]) -> List[str]:
+        if isinstance(v, str):
+            if v.startswith("[") and v.endswith("]"):
+                try:
+                    return [str(ext).strip().lower().lstrip(".") for ext in json.loads(v)]
+                except Exception:
+                    pass
+            return [ext.strip().lower().lstrip(".") for ext in v.split(",") if ext.strip()]
+        return [str(ext).strip().lower().lstrip(".") for ext in v]
 
     @field_validator("CORS_ORIGINS", mode="before")
     @classmethod

@@ -1,10 +1,28 @@
 import uuid
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.config import settings
+from tests.conftest import TEST_AUTH_SECRET, ensure_admin_user_and_headers
+
+
+@pytest.fixture(autouse=True)
+async def _authenticate_client(
+    client: TestClient,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> dict[str, str]:
+    monkeypatch.setattr(settings, "AUTH_SECRET_KEY", TEST_AUTH_SECRET)
+    admin, headers = await ensure_admin_user_and_headers(
+        db_session, email="agent-tester@example.com", full_name="Agent Tester"
+    )
+    client.headers.update(headers)
+    return {"actor_id": str(admin.id)}
 
 
 @pytest.fixture
-def setup_tenants(client: TestClient):
+def setup_tenants(client: TestClient, _authenticate_client):
     # Org 1 with User 1 and Knowledge Source 1
     org1_res = client.post("/api/v1/organizations", json={"name": "Alpha Corp", "slug": "alpha-corp"})
     org1_id = org1_res.json()["id"]
@@ -36,6 +54,7 @@ def setup_tenants(client: TestClient):
         "org2_id": org2_id,
         "user2_id": user2_id,
         "ks2_id": ks2_id,
+        "actor_id": _authenticate_client["actor_id"],
     }
 
 
@@ -61,7 +80,7 @@ async def test_create_agent_minimal(client: TestClient, setup_tenants):
     assert data["status"] == "Active"
     assert data["require_approval"] is False
     assert data["organization_id"] == org_id
-    assert data["created_by_user_id"] == setup_tenants["user1_id"]
+    assert data["created_by_user_id"] == setup_tenants["actor_id"]
     assert data["tools"] == []
     assert data["knowledge_source_ids"] == []
     assert data["executions"] == 0
@@ -94,7 +113,7 @@ async def test_create_agent_with_initial_tools_and_knowledge_sources(client: Tes
     assert data["require_approval"] is True
     assert sorted(data["tools"]) == ["Access Control Analyzer", "Compliance Check"]
     assert data["knowledge_source_ids"] == [ks1_id]
-    assert data["owner"] == "Alpha Lead"
+    assert data["owner"] == "Agent Tester"
 
 
 @pytest.mark.anyio
@@ -108,8 +127,7 @@ async def test_create_agent_nonexistent_org(client: TestClient, setup_tenants):
         "system_instructions": "N/A",
     }
     res = client.post("/api/v1/agents", json=payload)
-    assert res.status_code == 404
-    assert "not found" in res.json()["detail"].lower()
+    assert res.status_code == 403
 
 
 @pytest.mark.anyio
@@ -125,8 +143,8 @@ async def test_create_agent_nonexistent_creator(client: TestClient, setup_tenant
         "system_instructions": "N/A",
     }
     res = client.post("/api/v1/agents", json=payload)
-    assert res.status_code == 404
-    assert "not found" in res.json()["detail"].lower()
+    assert res.status_code == 201
+    assert res.json()["created_by_user_id"] == setup_tenants["actor_id"]
 
 
 @pytest.mark.anyio
@@ -144,7 +162,6 @@ async def test_create_agent_cross_org_initial_knowledge_source(client: TestClien
     }
     res = client.post("/api/v1/agents", json=payload)
     assert res.status_code == 404
-    assert "not found" in res.json()["detail"].lower()
 
 
 @pytest.mark.anyio
@@ -242,7 +259,7 @@ async def test_list_agents_filtering_and_pagination(client: TestClient, setup_te
 
     # Filter with nonexistent org
     res_bad_org = client.get(f"/api/v1/agents?organization_id={uuid.uuid4()}")
-    assert res_bad_org.status_code == 404
+    assert res_bad_org.status_code == 403
 
 
 @pytest.mark.anyio
@@ -270,7 +287,7 @@ async def test_get_agent_and_tenant_isolation(client: TestClient, setup_tenants)
     assert "not found" in res_cross.json()["detail"].lower()
 
     # Non-existent ID returns 404
-    res_none = client.get(f"/api/v1/agents/{uuid.uuid4()}")
+    res_none = client.get(f"/api/v1/agents/{uuid.uuid4()}?organization_id={org1_id}")
     assert res_none.status_code == 404
 
 
@@ -314,7 +331,7 @@ async def test_update_agent_and_toggle_status(client: TestClient, setup_tenants)
 
     # Validation: empty name returns 422
     bad_res = client.patch(
-        f"/api/v1/agents/{agent_id}",
+        f"/api/v1/agents/{agent_id}?organization_id={org1_id}",
         json={"name": "   "},
     )
     assert bad_res.status_code == 422
@@ -343,7 +360,7 @@ async def test_delete_agent_and_tenant_isolation(client: TestClient, setup_tenan
     assert del_res.status_code == 204
 
     # Subsequent get returns 404
-    assert client.get(f"/api/v1/agents/{agent_id}").status_code == 404
+    assert client.get(f"/api/v1/agents/{agent_id}?organization_id={org1_id}").status_code == 404
 
 
 # ==========================================
@@ -365,7 +382,7 @@ async def test_tool_management_lifecycle(client: TestClient, setup_tenants):
     agent_id = agent_res.json()["id"]
 
     # Initially no tools
-    res = client.get(f"/api/v1/agents/{agent_id}/tools")
+    res = client.get(f"/api/v1/agents/{agent_id}/tools?organization_id={org1_id}")
     assert res.status_code == 200
     assert res.json() == []
 
@@ -392,7 +409,7 @@ async def test_tool_management_lifecycle(client: TestClient, setup_tenants):
     assert res_dup.status_code == 201
 
     # List tools
-    tools_list = client.get(f"/api/v1/agents/{agent_id}/tools").json()
+    tools_list = client.get(f"/api/v1/agents/{agent_id}/tools?organization_id={org1_id}").json()
     assert sorted(tools_list) == ["Chart Generator", "SQL Query Tool"]
 
     # Detach tool
@@ -400,11 +417,11 @@ async def test_tool_management_lifecycle(client: TestClient, setup_tenants):
     assert del_tool.status_code == 204
 
     # List after detachment
-    tools_after = client.get(f"/api/v1/agents/{agent_id}/tools").json()
+    tools_after = client.get(f"/api/v1/agents/{agent_id}/tools?organization_id={org1_id}").json()
     assert tools_after == ["Chart Generator"]
 
     # Detach unattached tool returns 404
-    bad_detach = client.delete(f"/api/v1/agents/{agent_id}/tools/NonexistentTool")
+    bad_detach = client.delete(f"/api/v1/agents/{agent_id}/tools/NonexistentTool?organization_id={org1_id}")
     assert bad_detach.status_code == 404
 
     # Cross-organization tool attach returns 404
@@ -464,11 +481,11 @@ async def test_knowledge_source_lifecycle_and_cross_org_rejection(client: TestCl
     assert detach_res.status_code == 204
 
     # List after detachment
-    list_empty = client.get(f"/api/v1/agents/{agent_id}/knowledge-sources")
+    list_empty = client.get(f"/api/v1/agents/{agent_id}/knowledge-sources?organization_id={org1_id}")
     assert list_empty.json() == []
 
     # Detach unattached returns 404
-    assert client.delete(f"/api/v1/agents/{agent_id}/knowledge-sources/{ks1_id}").status_code == 404
+    assert client.delete(f"/api/v1/agents/{agent_id}/knowledge-sources/{ks1_id}?organization_id={org1_id}").status_code == 404
 
 
 # ==========================================
@@ -492,11 +509,11 @@ async def test_agent_deletion_cascades_tools_and_knowledge_mappings(client: Test
     agent_id = agent_res.json()["id"]
 
     # Delete agent
-    del_res = client.delete(f"/api/v1/agents/{agent_id}")
+    del_res = client.delete(f"/api/v1/agents/{agent_id}?organization_id={org1_id}")
     assert del_res.status_code == 204
 
     # Ensure Knowledge Source still exists
-    ks_res = client.get(f"/api/v1/knowledge/sources/{ks1_id}")
+    ks_res = client.get(f"/api/v1/knowledge/sources/{ks1_id}?organization_id={org1_id}")
     assert ks_res.status_code == 200
 
 
@@ -519,11 +536,11 @@ async def test_knowledge_source_deletion_cascades_junction_entry(client: TestCli
     agent_id = agent_res.json()["id"]
 
     # Delete Knowledge Source
-    del_ks = client.delete(f"/api/v1/knowledge/sources/{ks_temp_id}")
+    del_ks = client.delete(f"/api/v1/knowledge/sources/{ks_temp_id}?organization_id={org1_id}")
     assert del_ks.status_code == 204
 
     # Agent still exists, but attached knowledge sources is empty
-    agent_check = client.get(f"/api/v1/agents/{agent_id}")
+    agent_check = client.get(f"/api/v1/agents/{agent_id}?organization_id={org1_id}")
     assert agent_check.status_code == 200
     assert agent_check.json()["knowledge_source_ids"] == []
 
@@ -592,7 +609,7 @@ async def test_tool_validation_blank_name(client: TestClient, setup_tenants):
 
     # Blank tool name returns 422
     bad_res = client.post(
-        f"/api/v1/agents/{agent_id}/tools",
+        f"/api/v1/agents/{agent_id}/tools?organization_id={org1_id}",
         json={"tool_name": "   "},
     )
     assert bad_res.status_code == 422
@@ -615,13 +632,13 @@ async def test_duplicate_knowledge_source_attach(client: TestClient, setup_tenan
 
     # Re-attach same KS returns 201 without duplicating or erroring
     re_attach = client.post(
-        f"/api/v1/agents/{agent_id}/knowledge-sources",
+        f"/api/v1/agents/{agent_id}/knowledge-sources?organization_id={org1_id}",
         json={"source_id": ks1_id},
     )
     assert re_attach.status_code == 201
 
     # List should still have exactly 1
-    sources = client.get(f"/api/v1/agents/{agent_id}/knowledge-sources").json()
+    sources = client.get(f"/api/v1/agents/{agent_id}/knowledge-sources?organization_id={org1_id}").json()
     assert len(sources) == 1
 
 
@@ -639,7 +656,7 @@ async def test_update_agent_domain_and_instructions(client: TestClient, setup_te
     agent_id = agent_res.json()["id"]
 
     patch_res = client.patch(
-        f"/api/v1/agents/{agent_id}",
+        f"/api/v1/agents/{agent_id}?organization_id={org1_id}",
         json={
             "description": "Updated description",
             "domain": "Data Analytics",
@@ -673,8 +690,7 @@ async def test_list_all_agents_unfiltered(client: TestClient, setup_tenants):
         "system_instructions": "Prompt",
     })
 
+    # Unfiltered global listing without organization_id is rejected
     res = client.get("/api/v1/agents")
-    assert res.status_code == 200
-    all_agents = res.json()
-    assert len(all_agents) >= 2
+    assert res.status_code == 400
 

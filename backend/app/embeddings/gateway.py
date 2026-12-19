@@ -4,6 +4,11 @@ from typing import Optional
 from app.core.config import Settings, settings as default_settings
 from app.embeddings.errors import EmbeddingConfigurationError, EmbeddingError, EmbeddingProviderError
 from app.embeddings.interfaces import BaseEmbeddingProvider
+from app.embeddings.providers.gemini import (
+    DEFAULT_GEMINI_EMBEDDING_DIMENSIONS,
+    DEFAULT_GEMINI_EMBEDDING_MODEL,
+    GeminiEmbeddingProvider,
+)
 from app.embeddings.providers.mock import MockEmbeddingProvider
 from app.embeddings.schemas import (
     EmbeddingBatchRequest,
@@ -36,6 +41,19 @@ class EmbeddingGateway:
                 default_dimensions=settings.EMBEDDING_DIMENSIONS or 384,
             )
 
+        if provider_name in ("gemini", "google"):
+            api_key = settings.GEMINI_API_KEY
+            model = settings.EMBEDDING_MODEL
+            if not model or model == "mock-embedding":
+                model = DEFAULT_GEMINI_EMBEDDING_MODEL
+            dims = settings.EMBEDDING_DIMENSIONS or DEFAULT_GEMINI_EMBEDDING_DIMENSIONS
+            return GeminiEmbeddingProvider(
+                api_key=api_key,
+                default_model=model,
+                default_dimensions=dims,
+                timeout=settings.LLM_TIMEOUT_SECONDS,
+            )
+
         raise EmbeddingConfigurationError(
             detail=f"Unsupported embedding provider '{settings.EMBEDDING_PROVIDER}'.",
             internal_error=f"Provider '{settings.EMBEDDING_PROVIDER}' is not recognized.",
@@ -43,13 +61,15 @@ class EmbeddingGateway:
 
     async def embed(self, request: EmbeddingRequest) -> EmbeddingResponse:
         """Executes a single embedding request through the configured provider with default fallbacks."""
-        effective_model = request.model or self._settings.EMBEDDING_MODEL
+        provider_default_model = getattr(self._provider, "default_model", self._settings.EMBEDDING_MODEL)
+        effective_model = request.model or provider_default_model or self._settings.EMBEDDING_MODEL
         effective_dims = request.dimensions or self._settings.EMBEDDING_DIMENSIONS
 
         normalized_request = EmbeddingRequest(
             input=request.input,
             model=effective_model,
             dimensions=effective_dims,
+            task_type=request.task_type,
         )
 
         try:
@@ -65,13 +85,15 @@ class EmbeddingGateway:
 
     async def embed_batch(self, request: EmbeddingBatchRequest) -> EmbeddingBatchResponse:
         """Executes a batch embedding request through the configured provider with default fallbacks."""
-        effective_model = request.model or self._settings.EMBEDDING_MODEL
+        provider_default_model = getattr(self._provider, "default_model", self._settings.EMBEDDING_MODEL)
+        effective_model = request.model or provider_default_model or self._settings.EMBEDDING_MODEL
         effective_dims = request.dimensions or self._settings.EMBEDDING_DIMENSIONS
 
         normalized_batch = EmbeddingBatchRequest(
             inputs=request.inputs,
             model=effective_model,
             dimensions=effective_dims,
+            task_type=request.task_type,
         )
 
         try:

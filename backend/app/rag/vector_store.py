@@ -109,6 +109,64 @@ class PGVectorRepository:
         await session.flush()
         return chunk_embedding
 
+    async def insert_embeddings_batch(
+        self,
+        session: AsyncSession,
+        organization_id: uuid.UUID,
+        knowledge_document_id: uuid.UUID,
+        items: Sequence[Tuple[uuid.UUID, List[float], Optional[Dict[str, Any]]]],
+        embedding_model: str = "mock-embedding",
+        embedding_dimensions: Optional[int] = None,
+    ) -> List[KnowledgeChunkEmbedding]:
+        """Batch-insert validated chunk embeddings with strict tenant scoping."""
+        if not items:
+            return []
+
+        if embedding_dimensions is not None:
+            if (
+                not isinstance(embedding_dimensions, int)
+                or isinstance(embedding_dimensions, bool)
+                or embedding_dimensions <= 0
+            ):
+                raise ValueError(
+                    f"Invalid embedding_dimensions: expected positive integer, got {embedding_dimensions}"
+                )
+            if embedding_dimensions != self.default_dimensions:
+                raise ValueError(
+                    f"Embedding dimension mismatch: expected {self.default_dimensions}, got {embedding_dimensions}"
+                )
+
+        doc_stmt = select(KnowledgeDocument.id).where(
+            KnowledgeDocument.id == knowledge_document_id,
+            KnowledgeDocument.organization_id == organization_id,
+        )
+        doc_res = await session.execute(doc_stmt)
+        if doc_res.scalar_one_or_none() is None:
+            raise ValueError(
+                f"KnowledgeDocument {knowledge_document_id} does not belong to organization {organization_id}"
+            )
+
+        records: List[KnowledgeChunkEmbedding] = []
+        for chunk_id, embedding, chunk_metadata in items:
+            validated_embedding = validate_vector_values(
+                embedding, self.default_dimensions, label="Embedding"
+            )
+            records.append(
+                KnowledgeChunkEmbedding(
+                    organization_id=organization_id,
+                    knowledge_document_id=knowledge_document_id,
+                    chunk_id=chunk_id,
+                    embedding=validated_embedding,
+                    embedding_model=embedding_model,
+                    embedding_dimensions=self.default_dimensions,
+                    chunk_metadata=chunk_metadata or {},
+                )
+            )
+
+        session.add_all(records)
+        await session.flush()
+        return records
+
     async def get_by_chunk_id(
         self,
         session: AsyncSession,
@@ -164,17 +222,20 @@ class PGVectorRepository:
         document_ids: Optional[Sequence[uuid.UUID]],
         source_ids: Optional[Sequence[uuid.UUID]],
     ) -> Any:
+        stmt = stmt.join(
+            KnowledgeDocument,
+            KnowledgeChunkEmbedding.knowledge_document_id == KnowledgeDocument.id,
+        ).where(
+            KnowledgeDocument.organization_id == organization_id,
+            KnowledgeDocument.indexing_status == "indexed",
+        )
         if document_ids is not None:
             stmt = stmt.where(
                 KnowledgeChunkEmbedding.knowledge_document_id.in_(document_ids)
             )
         if source_ids is not None:
-            stmt = stmt.join(
-                KnowledgeDocument,
-                KnowledgeChunkEmbedding.knowledge_document_id == KnowledgeDocument.id,
-            ).where(
+            stmt = stmt.where(
                 KnowledgeDocument.source_id.in_(source_ids),
-                KnowledgeDocument.organization_id == organization_id,
             )
         return stmt
 

@@ -8,8 +8,20 @@ from app.models.user import User
 class UserRepository:
     """Encapsulates persistence queries for global User entities."""
 
-    async def create(self, db: AsyncSession, email: str, full_name: str) -> User:
-        user = User(email=email.lower().strip(), full_name=full_name.strip())
+    async def create(
+        self,
+        db: AsyncSession,
+        email: str,
+        full_name: str,
+        password_hash: str | None = None,
+        is_active: bool = True,
+    ) -> User:
+        user = User(
+            email=email.lower().strip(),
+            full_name=full_name.strip(),
+            password_hash=password_hash,
+            is_active=is_active,
+        )
         db.add(user)
         await db.flush()
         return user

@@ -1,10 +1,13 @@
 from fastapi import APIRouter
-from app.api.v1 import agents, assistant, executions, health, knowledge, memberships, organizations, users, workflows
+from app.api.v1 import agents, assistant, auth, executions, health, knowledge, memberships, organizations, users, workflows
 
 api_router = APIRouter()
 
 # Health endpoints
 api_router.include_router(health.router, tags=["Health"])
+
+# Authentication endpoints
+api_router.include_router(auth.router, prefix="/auth", tags=["Auth"])
 
 # Core Data Access Layer endpoints
 api_router.include_router(organizations.router, prefix="/organizations", tags=["Organizations"])

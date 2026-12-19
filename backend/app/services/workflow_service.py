@@ -43,6 +43,8 @@ class WorkflowService:
         self,
         db: AsyncSession,
         schema: WorkflowCreate,
+        *,
+        actor_user_id: Optional[UUID] = None,
     ) -> WorkflowResponse:
         """Creates a new Workflow with an optional validated initial steps graph."""
         # 1. Validate organization exists
@@ -50,12 +52,10 @@ class WorkflowService:
         if not org:
             raise NotFoundError(f"Organization '{schema.organization_id}' not found.")
 
-        # 2. Resolve creator user
-        creator_id = await self._resolve_creator_user(
-            db=db,
-            organization_id=schema.organization_id,
-            requested_user_id=schema.created_by_user_id,
-        )
+        # 2. Always bind creator to authenticated caller
+        if actor_user_id is None:
+            raise BadRequestError("Authenticated user context is required to create a workflow.")
+        creator_id = actor_user_id
 
         # 3. Handle trigger alias
         trigger_type = schema.trigger_type or schema.trigger or "Manual"

@@ -1,44 +1,102 @@
-import { useEffect, useState } from "react";
-import { Database, FileText, Plus, Search } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import { Database, FileText, Plus, RefreshCw, Search, Trash2, Upload } from "lucide-react";
 import Modal from "../../components/common/Modal";
 import StatusBadge from "../../components/common/StatusBadge";
-import { knowledgeRepository } from "../../services/knowledgeRepository";
+import {
+  apiClient,
+  type ApiKnowledgeDocument,
+  type ApiKnowledgeSource,
+} from "../../services/apiClient";
 import { toastService } from "../../services/toastService";
-import type { KnowledgeDocument } from "../../types/knowledge";
 
-const sources = knowledgeRepository.listSources();
+const MAX_CLIENT_UPLOAD_BYTES = 10 * 1024 * 1024;
 
 function formatFileSize(sizeBytes: number) {
-  return `${(sizeBytes / 1_000_000).toFixed(1)} MB`;
+  if (sizeBytes < 1024) return `${sizeBytes} B`;
+  if (sizeBytes < 1024 * 1024) return `${(sizeBytes / 1024).toFixed(1)} KB`;
+  return `${(sizeBytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function formatDate(isoString: string) {
+  const date = new Date(isoString);
+  if (Number.isNaN(date.getTime())) return isoString;
+  return date.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
 }
 
 type FilterTab = "all" | "rag-ready" | "processing" | "indexing" | "failed";
 
 function Knowledge() {
-  const [documents, setDocuments] = useState(() => knowledgeRepository.listDocuments());
+  const [organizationId, setOrganizationId] = useState<string | null>(null);
+  const [sources, setSources] = useState<ApiKnowledgeSource[]>([]);
+  const [documents, setDocuments] = useState<ApiKnowledgeDocument[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
   const [filterTab, setFilterTab] = useState<FilterTab>("all");
-  const [selectedDocumentId, setSelectedDocumentId] = useState<string | null>(
-    documents[0]?.id ?? null
-  );
+  const [selectedDocumentId, setSelectedDocumentId] = useState<string | null>(null);
 
-  // Ingest Modal state
+  // Upload / Ingest Modal state
   const [isIngestOpen, setIsIngestOpen] = useState(false);
   const [newDocName, setNewDocName] = useState("");
-  const [newDocSource, setNewDocSource] = useState(sources[0]?.id ?? "company-handbook");
-  const [newDocType, setNewDocType] = useState("PDF");
+  const [newDocSource, setNewDocSource] = useState("");
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [isUploading, setIsUploading] = useState(false);
+
+  // New Source Modal state
+  const [isNewSourceOpen, setIsNewSourceOpen] = useState(false);
+  const [newSourceName, setNewSourceName] = useState("");
+  const [newSourceDesc, setNewSourceDesc] = useState("");
+  const [isCreatingSource, setIsCreatingSource] = useState(false);
+
+  // Action busy state
+  const [isMutatingDoc, setIsMutatingDoc] = useState(false);
+
+  const loadKnowledgeData = useCallback(async () => {
+    setIsLoading(true);
+    try {
+      const orgs = await apiClient.organizations.list();
+      const activeOrgId = orgs[0]?.id ?? null;
+      setOrganizationId(activeOrgId);
+
+      if (!activeOrgId) {
+        setSources([]);
+        setDocuments([]);
+        setSelectedDocumentId(null);
+        return;
+      }
+
+      const fetchedSources = await apiClient.knowledge.sources.list({
+        organization_id: activeOrgId,
+      });
+      setSources(fetchedSources);
+      setNewDocSource((prev) => prev || fetchedSources[0]?.id || "");
+
+      const docArrays = await Promise.all(
+        fetchedSources.map((src) =>
+          apiClient.knowledge.documents.list(src.id, { organization_id: activeOrgId })
+        )
+      );
+      const mergedDocs = docArrays.flat();
+      setDocuments(mergedDocs);
+      setSelectedDocumentId((prev) =>
+        prev && mergedDocs.some((d) => d.id === prev) ? prev : mergedDocs[0]?.id ?? null
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Failed to load knowledge data.";
+      toastService.show("Knowledge Load Failed", msg, "error");
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
-    return knowledgeRepository.subscribe(() => {
-      setDocuments(knowledgeRepository.listDocuments());
-    });
-  }, []);
+    void loadKnowledgeData();
+  }, [loadKnowledgeData]);
 
   const normalizedQuery = searchQuery.trim().toLowerCase();
 
   const filteredDocuments = documents.filter((doc) => {
-    const source = sources.find((s) => s.id === doc.sourceId);
-    const matchesSearch = `${doc.name} ${doc.type} ${source?.name ?? ""}`
+    const source = sources.find((s) => s.id === doc.source_id);
+    const matchesSearch = `${doc.name} ${doc.file_type} ${source?.name ?? ""}`
       .toLowerCase()
       .includes(normalizedQuery);
 
@@ -57,60 +115,130 @@ function Knowledge() {
   const indexedDocuments = documents.filter((doc) => doc.readiness === "Indexed");
   const indexingDocuments = documents.filter((doc) => doc.readiness === "Indexing");
 
-  const getSourceName = (doc: KnowledgeDocument) =>
-    sources.find((source) => source.id === doc.sourceId)?.name ?? "Unknown source";
+  const getSourceName = (doc: ApiKnowledgeDocument) =>
+    sources.find((source) => source.id === doc.source_id)?.name ?? "Unknown source";
 
-  const handleDemoAction = (action: "start" | "complete" | "fail") => {
-    if (!selectedDocument) return;
-
-    if (action === "start") {
-      knowledgeRepository.startProcessing(selectedDocument.id);
-      toastService.show("Processing Started", `Document "${selectedDocument.name}" is now processing.`, "info");
-      return;
-    }
-
-    if (action === "complete") {
-      knowledgeRepository.completeProcessing(selectedDocument.id);
-      toastService.show("Processing Complete", `Document "${selectedDocument.name}" processed successfully.`, "success");
-      return;
-    }
-
-    knowledgeRepository.failProcessing(selectedDocument.id);
-    toastService.show("Processing Failed", `Document "${selectedDocument.name}" marked as failed.`, "error");
-  };
-
-  const handleIndexingDemoAction = (action: "start" | "complete" | "fail") => {
-    if (!selectedDocument) return;
-
-    if (action === "start") {
-      knowledgeRepository.startIndexing(selectedDocument.id);
-      toastService.show("Indexing Started", `Vector indexing initiated for "${selectedDocument.name}".`, "info");
-      return;
-    }
-
-    if (action === "complete") {
-      knowledgeRepository.completeIndexing(selectedDocument.id);
-      toastService.show("RAG Ready", `Document "${selectedDocument.name}" is now RAG-indexed!`, "success");
-      return;
-    }
-
-    knowledgeRepository.failIndexing(selectedDocument.id);
-    toastService.show("Indexing Failed", `Vector indexing failed for "${selectedDocument.name}".`, "error");
-  };
-
-  const handleIngestDocument = (e: React.FormEvent) => {
+  const handleIngestDocument = async (e: React.FormEvent) => {
     e.preventDefault();
-    const title = newDocName.trim();
-    if (!title) return;
+    if (!organizationId || !newDocSource || !selectedFile) return;
 
-    toastService.show(
-      "Document Ingested",
-      `"${title}" (${newDocType}) added to workspace ingestion queue.`,
-      "success"
-    );
+    if (selectedFile.size > MAX_CLIENT_UPLOAD_BYTES) {
+      toastService.show(
+        "File Too Large",
+        `Selected file exceeds the 10 MB upload limit (${formatFileSize(selectedFile.size)}).`,
+        "error"
+      );
+      return;
+    }
 
-    setNewDocName("");
-    setIsIngestOpen(false);
+    setIsUploading(true);
+    try {
+      const uploaded = await apiClient.knowledge.documents.upload(
+        newDocSource,
+        organizationId,
+        selectedFile,
+        newDocName.trim() || undefined
+      );
+
+      setDocuments((prev) => [uploaded, ...prev]);
+      setSelectedDocumentId(uploaded.id);
+      setNewDocName("");
+      setSelectedFile(null);
+      setIsIngestOpen(false);
+
+      if (uploaded.readiness === "Indexed") {
+        toastService.show(
+          "Document Indexed",
+          `"${uploaded.name}" was extracted, chunked (${uploaded.chunk_count ?? 0} chunks), and indexed.`,
+          "success"
+        );
+      } else {
+        toastService.show(
+          "Ingestion Incomplete",
+          uploaded.error_message || `"${uploaded.name}" finished with status ${uploaded.status} / ${uploaded.readiness}.`,
+          "error"
+        );
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Failed to upload document.";
+      toastService.show("Upload Failed", msg, "error");
+    } finally {
+      setIsUploading(false);
+    }
+  };
+
+  const handleCreateSource = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!organizationId || !newSourceName.trim()) return;
+
+    setIsCreatingSource(true);
+    try {
+      const created = await apiClient.knowledge.sources.create({
+        organization_id: organizationId,
+        name: newSourceName.trim(),
+        description: newSourceDesc.trim() || undefined,
+      });
+      setSources((prev) => [...prev, created]);
+      setNewDocSource((prev) => prev || created.id);
+      setNewSourceName("");
+      setNewSourceDesc("");
+      setIsNewSourceOpen(false);
+      toastService.show("Source Created", `Knowledge source "${created.name}" created.`, "success");
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Failed to create knowledge source.";
+      toastService.show("Source Creation Failed", msg, "error");
+    } finally {
+      setIsCreatingSource(false);
+    }
+  };
+
+  const handleReindexDocument = async () => {
+    if (!organizationId || !selectedDocument) return;
+    setIsMutatingDoc(true);
+    try {
+      const updated = await apiClient.knowledge.documents.reindex(
+        selectedDocument.id,
+        organizationId
+      );
+      setDocuments((prev) => prev.map((d) => (d.id === updated.id ? updated : d)));
+      if (updated.readiness === "Indexed") {
+        toastService.show(
+          "Re-indexing Complete",
+          `"${updated.name}" re-indexed (${updated.chunk_count ?? 0} chunks).`,
+          "success"
+        );
+      } else {
+        toastService.show(
+          "Re-indexing Failed",
+          updated.error_message || `Status: ${updated.status} / ${updated.readiness}`,
+          "error"
+        );
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Re-indexing failed.";
+      toastService.show("Re-index Error", msg, "error");
+    } finally {
+      setIsMutatingDoc(false);
+    }
+  };
+
+  const handleDeleteDocument = async () => {
+    if (!organizationId || !selectedDocument) return;
+    setIsMutatingDoc(true);
+    try {
+      await apiClient.knowledge.documents.delete(selectedDocument.id, {
+        organization_id: organizationId,
+      });
+      const remaining = documents.filter((d) => d.id !== selectedDocument.id);
+      setDocuments(remaining);
+      setSelectedDocumentId(remaining[0]?.id ?? null);
+      toastService.show("Document Deleted", `"${selectedDocument.name}" and its embeddings were deleted.`, "info");
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Failed to delete document.";
+      toastService.show("Delete Error", msg, "error");
+    } finally {
+      setIsMutatingDoc(false);
+    }
   };
 
   return (
@@ -121,13 +249,27 @@ function Knowledge() {
           <p>Organize, process, and index enterprise information available to ORVEX.</p>
         </div>
 
-        <button
-          className="primary-button"
-          type="button"
-          onClick={() => setIsIngestOpen(true)}
-        >
-          <Plus size={16} /> Ingest Document
-        </button>
+        <div style={{ display: "flex", gap: "10px" }}>
+          <button
+            className="secondary-button"
+            type="button"
+            disabled={!organizationId}
+            onClick={() => setIsNewSourceOpen(true)}
+          >
+            <Plus size={16} /> New Source
+          </button>
+          <button
+            className="primary-button"
+            type="button"
+            disabled={!organizationId || sources.length === 0}
+            onClick={() => {
+              setNewDocSource((prev) => prev || sources[0]?.id || "");
+              setIsIngestOpen(true);
+            }}
+          >
+            <Upload size={16} /> Ingest Document
+          </button>
+        </div>
       </div>
 
       {/* KPI Stats */}
@@ -167,7 +309,7 @@ function Knowledge() {
 
         <div className="knowledge-source-grid">
           {sources.map((source) => {
-            const sourceDocCount = documents.filter((doc) => doc.sourceId === source.id).length;
+            const sourceDocCount = documents.filter((doc) => doc.source_id === source.id).length;
             return (
               <article className="knowledge-source-card" key={source.id}>
                 <div className="knowledge-source-icon" style={{ background: "#E4F1EF", color: "#0E6B63" }}>
@@ -175,12 +317,15 @@ function Knowledge() {
                 </div>
                 <div>
                   <h3>{source.name}</h3>
-                  <p>{source.description}</p>
+                  <p>{source.description || "No description provided."}</p>
                 </div>
                 <span>{sourceDocCount} documents</span>
               </article>
             );
           })}
+          {!isLoading && sources.length === 0 && (
+            <p className="knowledge-empty-state">No knowledge sources yet. Create a source to upload documents.</p>
+          )}
         </div>
       </section>
 
@@ -259,23 +404,23 @@ function Knowledge() {
                         {doc.name}
                       </span>
                     </td>
-                    <td>{doc.type}</td>
+                    <td>{doc.file_type}</td>
                     <td>{getSourceName(doc)}</td>
-                    <td>{formatFileSize(doc.sizeBytes)}</td>
+                    <td>{formatFileSize(doc.size_bytes)}</td>
                     <td>
                       <StatusBadge status={doc.status} type="knowledge" />
                     </td>
                     <td>
                       <StatusBadge status={doc.readiness} type="knowledge" />
                     </td>
-                    <td>{doc.updatedAt}</td>
+                    <td>{formatDate(doc.updated_at)}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
 
-          {filteredDocuments.length === 0 && (
+          {!isLoading && filteredDocuments.length === 0 && (
             <p className="knowledge-empty-state">No documents match your filter.</p>
           )}
         </section>
@@ -289,12 +434,14 @@ function Knowledge() {
               </div>
               <p className="knowledge-detail-eyebrow">Document Details</p>
               <h2>{selectedDocument.name}</h2>
-              <p className="knowledge-detail-summary">{selectedDocument.summary}</p>
+              <p className="knowledge-detail-summary">
+                {selectedDocument.summary || "No summary available."}
+              </p>
 
               <dl className="knowledge-detail-list">
                 <div>
                   <dt>Type</dt>
-                  <dd>{selectedDocument.type}</dd>
+                  <dd>{selectedDocument.file_type}</dd>
                 </div>
                 <div>
                   <dt>Source</dt>
@@ -302,7 +449,11 @@ function Knowledge() {
                 </div>
                 <div>
                   <dt>Size</dt>
-                  <dd>{formatFileSize(selectedDocument.sizeBytes)}</dd>
+                  <dd>{formatFileSize(selectedDocument.size_bytes)}</dd>
+                </div>
+                <div>
+                  <dt>Chunks</dt>
+                  <dd>{selectedDocument.chunk_count ?? 0}</dd>
                 </div>
                 <div>
                   <dt>Status</dt>
@@ -318,77 +469,40 @@ function Knowledge() {
                 </div>
                 <div>
                   <dt>Updated</dt>
-                  <dd>{selectedDocument.updatedAt}</dd>
+                  <dd>{formatDate(selectedDocument.updated_at)}</dd>
                 </div>
               </dl>
 
-              {/* Demo Action Controls */}
-              <div className="knowledge-demo-controls">
-                <p>Processing Control</p>
-                {selectedDocument.status !== "Processing" ? (
-                  <button
-                    className="secondary-button"
-                    type="button"
-                    onClick={() => handleDemoAction("start")}
-                  >
-                    {selectedDocument.status === "Failed" ? "Retry Processing" : "Start Processing"}
-                  </button>
-                ) : (
-                  <div className="knowledge-demo-actions">
-                    <button
-                      className="primary-button"
-                      type="button"
-                      onClick={() => handleDemoAction("complete")}
-                    >
-                      Complete Processing
-                    </button>
-                    <button
-                      className="secondary-button knowledge-failure-button"
-                      type="button"
-                      onClick={() => handleDemoAction("fail")}
-                    >
-                      Simulate Failure
-                    </button>
-                  </div>
-                )}
-              </div>
-
-              {selectedDocument.status === "Processed" && (
-                <div className="knowledge-demo-controls">
-                  <p>RAG Vector Indexing</p>
-                  {selectedDocument.readiness === "NotIndexed" ||
-                  selectedDocument.readiness === "IndexFailed" ? (
-                    <button
-                      className="secondary-button"
-                      type="button"
-                      onClick={() => handleIndexingDemoAction("start")}
-                    >
-                      {selectedDocument.readiness === "IndexFailed"
-                        ? "Retry Indexing"
-                        : "Start Vector Indexing"}
-                    </button>
-                  ) : selectedDocument.readiness === "Indexing" ? (
-                    <div className="knowledge-demo-actions">
-                      <button
-                        className="primary-button"
-                        type="button"
-                        onClick={() => handleIndexingDemoAction("complete")}
-                      >
-                        Complete Indexing
-                      </button>
-                      <button
-                        className="secondary-button knowledge-failure-button"
-                        type="button"
-                        onClick={() => handleIndexingDemoAction("fail")}
-                      >
-                        Simulate Index Failure
-                      </button>
-                    </div>
-                  ) : (
-                    <p style={{ color: "#16745B", fontSize: "13px", fontWeight: 600 }}>✓ RAG-Indexed & Ready for Assistant queries</p>
-                  )}
-                </div>
+              {selectedDocument.error_message && (
+                <p style={{ color: "#B42318", fontSize: "13px", marginTop: "10px" }}>
+                  {selectedDocument.error_message}
+                </p>
               )}
+
+              {selectedDocument.readiness === "Indexed" && (
+                <p style={{ color: "#16745B", fontSize: "13px", fontWeight: 600, marginTop: "12px" }}>
+                  ✓ RAG-Indexed & Ready for Assistant queries
+                </p>
+              )}
+
+              <div className="knowledge-demo-controls" style={{ display: "flex", gap: "8px", marginTop: "16px" }}>
+                <button
+                  className="secondary-button"
+                  type="button"
+                  disabled={isMutatingDoc}
+                  onClick={handleReindexDocument}
+                >
+                  <RefreshCw size={14} /> Re-index
+                </button>
+                <button
+                  className="secondary-button knowledge-failure-button"
+                  type="button"
+                  disabled={isMutatingDoc}
+                  onClick={handleDeleteDocument}
+                >
+                  <Trash2 size={14} /> Delete
+                </button>
+              </div>
             </>
           ) : (
             <div className="knowledge-detail-empty">
@@ -402,18 +516,28 @@ function Knowledge() {
       {/* Ingest Document Modal */}
       <Modal
         isOpen={isIngestOpen}
-        onClose={() => setIsIngestOpen(false)}
+        onClose={() => !isUploading && setIsIngestOpen(false)}
         title="Ingest Enterprise Document"
-        subtitle="Add a new file to the ORVEX knowledge pipeline."
+        subtitle="Upload a file (.txt, .md, .pdf, .docx) to extract, chunk, and index."
       >
         <form className="settings-form" onSubmit={handleIngestDocument}>
           <div className="form-group">
-            <label htmlFor="ingest-name">Document Title</label>
+            <label htmlFor="ingest-file">Document File</label>
+            <input
+              id="ingest-file"
+              type="file"
+              required
+              accept=".txt,.md,.pdf,.docx"
+              onChange={(e) => setSelectedFile(e.target.files?.[0] ?? null)}
+            />
+          </div>
+
+          <div className="form-group">
+            <label htmlFor="ingest-name">Document Title (optional)</label>
             <input
               id="ingest-name"
               type="text"
-              required
-              placeholder="e.g. 2026 Security Architecture Guide"
+              placeholder="Defaults to uploaded filename"
               value={newDocName}
               onChange={(e) => setNewDocName(e.target.value)}
             />
@@ -434,30 +558,68 @@ function Knowledge() {
             </select>
           </div>
 
-          <div className="form-group">
-            <label htmlFor="ingest-type">Document Format</label>
-            <select
-              id="ingest-type"
-              value={newDocType}
-              onChange={(e) => setNewDocType(e.target.value)}
+          <div style={{ display: "flex", justifyContent: "flex-end", gap: "10px", marginTop: "20px" }}>
+            <button
+              className="secondary-button"
+              type="button"
+              disabled={isUploading}
+              onClick={() => setIsIngestOpen(false)}
             >
-              <option value="PDF">PDF Document</option>
-              <option value="DOCX">Word Document (.docx)</option>
-              <option value="XLSX">Excel Spreadsheet (.xlsx)</option>
-              <option value="MARKDOWN">Markdown (.md)</option>
-            </select>
+              Cancel
+            </button>
+            <button
+              className="primary-button"
+              type="submit"
+              disabled={isUploading || !selectedFile || !newDocSource}
+            >
+              {isUploading ? "Uploading & Indexing..." : "Upload & Index"}
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* New Source Modal */}
+      <Modal
+        isOpen={isNewSourceOpen}
+        onClose={() => !isCreatingSource && setIsNewSourceOpen(false)}
+        title="Create Knowledge Source"
+        subtitle="Add a new document collection for your organization."
+      >
+        <form className="settings-form" onSubmit={handleCreateSource}>
+          <div className="form-group">
+            <label htmlFor="source-name">Source Name</label>
+            <input
+              id="source-name"
+              type="text"
+              required
+              placeholder="e.g. Security Policies"
+              value={newSourceName}
+              onChange={(e) => setNewSourceName(e.target.value)}
+            />
+          </div>
+
+          <div className="form-group">
+            <label htmlFor="source-desc">Description (optional)</label>
+            <input
+              id="source-desc"
+              type="text"
+              placeholder="What documents belong in this collection?"
+              value={newSourceDesc}
+              onChange={(e) => setNewSourceDesc(e.target.value)}
+            />
           </div>
 
           <div style={{ display: "flex", justifyContent: "flex-end", gap: "10px", marginTop: "20px" }}>
             <button
               className="secondary-button"
               type="button"
-              onClick={() => setIsIngestOpen(false)}
+              disabled={isCreatingSource}
+              onClick={() => setIsNewSourceOpen(false)}
             >
               Cancel
             </button>
-            <button className="primary-button" type="submit">
-              Ingest Document
+            <button className="primary-button" type="submit" disabled={isCreatingSource}>
+              {isCreatingSource ? "Creating..." : "Create Source"}
             </button>
           </div>
         </form>

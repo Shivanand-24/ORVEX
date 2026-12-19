@@ -43,33 +43,21 @@ class AgentService:
         )
 
     async def create_agent(
-        self, db: AsyncSession, schema: AgentCreate
+        self,
+        db: AsyncSession,
+        schema: AgentCreate,
+        *,
+        actor_user_id: UUID | None = None,
     ) -> AgentResponse:
         # Validate organization existence
         org = await organization_repository.get_by_id(db, schema.organization_id)
         if not org:
             raise NotFoundError(f"Organization with ID '{schema.organization_id}' not found.")
 
-        # Resolve or validate created_by_user_id
-        user_id = schema.created_by_user_id
-        if user_id is not None:
-            user = await user_repository.get_by_id(db, user_id)
-            if not user:
-                raise NotFoundError(f"User with ID '{user_id}' not found.")
-        else:
-            # Fallback to first member of organization
-            members = await membership_repository.list_by_organization(db, schema.organization_id, limit=1)
-            if members:
-                user_id = members[0].user_id
-            else:
-                # Fallback to any registered user
-                users = await user_repository.list(db, limit=1)
-                if users:
-                    user_id = users[0].id
-                else:
-                    raise BadRequestError(
-                        "created_by_user_id is required to create an agent when no registered user exists."
-                    )
+        # Always derive creator from authenticated caller when provided.
+        if actor_user_id is None:
+            raise BadRequestError("Authenticated user context is required to create an agent.")
+        user_id = actor_user_id
 
         # Validate initial knowledge sources belong to the same organization
         if schema.knowledge_source_ids:

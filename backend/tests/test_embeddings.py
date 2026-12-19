@@ -1,3 +1,6 @@
+import json
+import math
+import httpx
 import pytest
 from pydantic import ValidationError
 
@@ -12,6 +15,7 @@ from app.embeddings import (
     EmbeddingProviderError,
     EmbeddingRequest,
     EmbeddingResponse,
+    GeminiEmbeddingProvider,
     MockEmbeddingProvider,
     get_embedding_gateway,
 )
@@ -292,7 +296,434 @@ async def test_gateway_propagates_existing_embedding_error():
         await gateway.embed(EmbeddingRequest(input="Propagate error"))
 
 
-def test_get_embedding_gateway_factory():
+def test_get_embedding_gateway_factory(monkeypatch: pytest.MonkeyPatch):
+    mock_settings = Settings(
+        EMBEDDING_PROVIDER="mock",
+        EMBEDDING_MODEL="mock-embedding",
+        EMBEDDING_DIMENSIONS=384,
+    )
+    monkeypatch.setattr("app.embeddings.gateway.default_settings", mock_settings)
     gw = get_embedding_gateway()
     assert isinstance(gw, EmbeddingGateway)
     assert isinstance(gw.provider, MockEmbeddingProvider)
+
+
+def test_get_embedding_gateway_factory_gemini(monkeypatch: pytest.MonkeyPatch):
+    gemini_settings = Settings(
+        EMBEDDING_PROVIDER="gemini",
+        EMBEDDING_MODEL="gemini-embedding-001",
+        EMBEDDING_DIMENSIONS=384,
+        GEMINI_API_KEY="test-gemini-key",
+    )
+    monkeypatch.setattr("app.embeddings.gateway.default_settings", gemini_settings)
+    gw = get_embedding_gateway()
+    assert isinstance(gw, EmbeddingGateway)
+    assert isinstance(gw.provider, GeminiEmbeddingProvider)
+    assert gw.provider.default_model == "gemini-embedding-001"
+    assert gw.provider.default_dimensions == 384
+
+
+# ==============================================================================
+# 4. Gemini Embedding Provider Tests (Mocked HTTP Transport)
+# ==============================================================================
+
+
+@pytest.mark.anyio
+async def test_gemini_embed_valid_384_query():
+    captured: dict = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["url"] = str(request.url)
+        captured["headers"] = dict(request.headers)
+        captured["body"] = json.loads(request.content.decode("utf-8"))
+        return httpx.Response(
+            200,
+            json={"embedding": {"values": [0.05] * 384}},
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        provider = GeminiEmbeddingProvider(api_key="secret-test-key", client=client)
+        resp = await provider.embed(EmbeddingRequest(input="What is ORVEX?"))
+
+    assert resp.provider == "gemini"
+    assert resp.model == "gemini-embedding-001"
+    assert resp.dimensions == 384
+    assert len(resp.embedding) == 384
+    assert captured["url"].endswith("/models/gemini-embedding-001:embedContent")
+    assert captured["headers"]["x-goog-api-key"] == "secret-test-key"
+    assert "secret-test-key" not in captured["url"]
+    assert captured["body"]["taskType"] == "RETRIEVAL_QUERY"
+    assert captured["body"]["outputDimensionality"] == 384
+
+
+@pytest.mark.anyio
+async def test_gemini_embed_explicit_retrieval_document_task_type():
+    captured: dict = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["body"] = json.loads(request.content.decode("utf-8"))
+        return httpx.Response(200, json={"embedding": {"values": [0.1] * 384}})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        provider = GeminiEmbeddingProvider(api_key="secret-test-key", client=client)
+        resp = await provider.embed(
+            EmbeddingRequest(input="Document body", task_type="RETRIEVAL_DOCUMENT")
+        )
+
+    assert resp.dimensions == 384
+    assert captured["body"]["taskType"] == "RETRIEVAL_DOCUMENT"
+
+
+@pytest.mark.anyio
+async def test_gemini_batch_embedding_uses_retrieval_document():
+    captured: dict = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["url"] = str(request.url)
+        captured["body"] = json.loads(request.content.decode("utf-8"))
+        return httpx.Response(
+            200,
+            json={
+                "embeddings": [
+                    {"values": [0.1] * 384},
+                    {"values": [0.2] * 384},
+                ]
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        provider = GeminiEmbeddingProvider(api_key="secret-test-key", client=client)
+        resp = await provider.embed_batch(
+            EmbeddingBatchRequest(inputs=["chunk one", "chunk two"])
+        )
+
+    assert resp.provider == "gemini"
+    assert resp.model == "gemini-embedding-001"
+    assert resp.dimensions == 384
+    assert resp.count == 2
+    assert len(resp.embeddings) == 2
+    assert captured["url"].endswith("/models/gemini-embedding-001:batchEmbedContents")
+    assert len(captured["body"]["requests"]) == 2
+    for req_item in captured["body"]["requests"]:
+        assert req_item["taskType"] == "RETRIEVAL_DOCUMENT"
+        assert req_item["outputDimensionality"] == 384
+
+
+@pytest.mark.anyio
+async def test_gemini_missing_api_key_rejected():
+    provider = GeminiEmbeddingProvider(api_key=None)
+    with pytest.raises(EmbeddingConfigurationError, match="missing credentials"):
+        await provider.embed(EmbeddingRequest(input="Hello"))
+
+    provider_blank = GeminiEmbeddingProvider(api_key="   ")
+    with pytest.raises(EmbeddingConfigurationError, match="missing credentials"):
+        await provider_blank.embed_batch(EmbeddingBatchRequest(inputs=["Hello"]))
+
+
+@pytest.mark.anyio
+async def test_gemini_invalid_requested_dimensions_rejected():
+    with pytest.raises(EmbeddingConfigurationError, match="384"):
+        GeminiEmbeddingProvider(api_key="k", default_dimensions=768)
+
+    provider = GeminiEmbeddingProvider(api_key="k")
+    with pytest.raises(EmbeddingConfigurationError, match="384"):
+        await provider.embed(EmbeddingRequest(input="Hello", dimensions=128))
+
+
+@pytest.mark.anyio
+async def test_gemini_response_invalid_dimensions_rejected():
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"embedding": {"values": [0.1] * 128}})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        provider = GeminiEmbeddingProvider(api_key="secret-test-key", client=client)
+        with pytest.raises(EmbeddingProviderError, match="invalid vector"):
+            await provider.embed(EmbeddingRequest(input="Wrong dims"))
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("bad_val", [math.nan, math.inf, -math.inf])
+async def test_gemini_response_nan_and_inf_rejected(bad_val: float):
+    # Note: standard json.dumps allows NaN/Infinity; simulate malformed upstream float payload
+    bad_vector = [0.1] * 383 + [bad_val]
+    raw_body = json.dumps({"embedding": {"values": bad_vector}}, allow_nan=True).encode("utf-8")
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            content=raw_body,
+            headers={"Content-Type": "application/json"},
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        provider = GeminiEmbeddingProvider(api_key="secret-test-key", client=client)
+        with pytest.raises(EmbeddingProviderError, match="invalid vector"):
+            await provider.embed(EmbeddingRequest(input="Non finite"))
+
+
+@pytest.mark.anyio
+async def test_gemini_malformed_response_rejected():
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"unexpected": "payload"})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        provider = GeminiEmbeddingProvider(api_key="secret-test-key", client=client)
+        with pytest.raises(EmbeddingProviderError, match="missing embedding values"):
+            await provider.embed(EmbeddingRequest(input="Malformed"))
+
+
+@pytest.mark.anyio
+async def test_gemini_api_error_handling():
+    def handler_401(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(401, json={"error": {"message": "bad key"}})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler_401)) as client:
+        provider = GeminiEmbeddingProvider(api_key="secret-test-key", client=client)
+        with pytest.raises(EmbeddingConfigurationError, match="authentication failed") as exc_info:
+            await provider.embed(EmbeddingRequest(input="Unauthorized"))
+        assert "secret-test-key" not in str(exc_info.value)
+
+    def handler_429(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(429, json={"error": {"message": "rate limit"}})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler_429)) as client:
+        provider = GeminiEmbeddingProvider(api_key="secret-test-key", client=client)
+        with pytest.raises(EmbeddingProviderError, match="rate limit"):
+            await provider.embed(EmbeddingRequest(input="Rate limited"))
+
+    def handler_500(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(500, json={"error": {"message": "server error"}})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler_500)) as client:
+        provider = GeminiEmbeddingProvider(api_key="secret-test-key", client=client)
+        with pytest.raises(EmbeddingProviderError, match="error response"):
+            await provider.embed(EmbeddingRequest(input="Server error"))
+
+
+@pytest.mark.anyio
+async def test_gemini_batch_count_mismatch_rejected():
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"embeddings": [{"values": [0.1] * 384}]})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        provider = GeminiEmbeddingProvider(api_key="secret-test-key", client=client)
+        with pytest.raises(EmbeddingProviderError, match="mismatched batch embedding count"):
+            await provider.embed_batch(EmbeddingBatchRequest(inputs=["one", "two"]))
+
+
+def test_gateway_resolves_gemini_provider():
+    settings = Settings(
+        EMBEDDING_PROVIDER="gemini",
+        EMBEDDING_MODEL="mock-embedding",
+        EMBEDDING_DIMENSIONS=384,
+        GEMINI_API_KEY="test-gemini-key",
+    )
+    gateway = EmbeddingGateway(settings=settings)
+    assert isinstance(gateway.provider, GeminiEmbeddingProvider)
+    assert gateway.provider.default_model == "gemini-embedding-001"
+    assert gateway.provider.default_dimensions == 384
+
+
+@pytest.mark.anyio
+async def test_gateway_gemini_does_not_fallback_to_llm_api_key():
+    settings = Settings(
+        EMBEDDING_PROVIDER="gemini",
+        EMBEDDING_DIMENSIONS=384,
+        GEMINI_API_KEY=None,
+        LLM_API_KEY="unrelated-llm-key",
+    )
+    gateway = EmbeddingGateway(settings=settings)
+    assert isinstance(gateway.provider, GeminiEmbeddingProvider)
+    with pytest.raises(EmbeddingConfigurationError, match="missing credentials"):
+        await gateway.embed(EmbeddingRequest(input="Should fail without GEMINI_API_KEY"))
+
+
+@pytest.mark.anyio
+async def test_gateway_gemini_single_and_batch_execution():
+    captured_requests: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        captured_requests.append({"url": str(request.url), "body": body})
+        if str(request.url).endswith(":embedContent"):
+            return httpx.Response(200, json={"embedding": {"values": [0.25] * 384}})
+        return httpx.Response(
+            200,
+            json={
+                "embeddings": [
+                    {"values": [0.1] * 384},
+                    {"values": [0.2] * 384},
+                ]
+            },
+        )
+
+    settings = Settings(
+        EMBEDDING_PROVIDER="gemini",
+        EMBEDDING_MODEL="mock-embedding",
+        EMBEDDING_DIMENSIONS=384,
+        GEMINI_API_KEY="test-gemini-key",
+    )
+    gateway = EmbeddingGateway(settings=settings)
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        gateway.provider._client = client
+
+        single_resp = await gateway.embed(
+            EmbeddingRequest(input="Query text", task_type="RETRIEVAL_QUERY")
+        )
+        batch_resp = await gateway.embed_batch(
+            EmbeddingBatchRequest(inputs=["Doc 1", "Doc 2"], task_type="RETRIEVAL_DOCUMENT")
+        )
+
+    assert single_resp.provider == "gemini"
+    assert single_resp.model == "gemini-embedding-001"
+    assert single_resp.dimensions == 384
+    assert batch_resp.provider == "gemini"
+    assert batch_resp.model == "gemini-embedding-001"
+    assert batch_resp.count == 2
+    assert captured_requests[0]["body"]["taskType"] == "RETRIEVAL_QUERY"
+    assert captured_requests[1]["body"]["requests"][0]["taskType"] == "RETRIEVAL_DOCUMENT"
+
+
+@pytest.mark.anyio
+async def test_base_embed_batch_preserves_task_type():
+    seen_task_types: list[str | None] = []
+
+    class RecordingProvider(BaseEmbeddingProvider):
+        default_model = "rec-model"
+        provider_name = "recording"
+
+        async def embed(self, request: EmbeddingRequest) -> EmbeddingResponse:
+            seen_task_types.append(request.task_type)
+            return EmbeddingResponse(
+                embedding=[0.5, 0.5],
+                dimensions=2,
+                model=request.model or self.default_model,
+                provider=self.provider_name,
+            )
+
+    provider = RecordingProvider()
+    resp = await provider.embed_batch(
+        EmbeddingBatchRequest(
+            inputs=["alpha", "beta"],
+            model="custom-model",
+            dimensions=2,
+            task_type="RETRIEVAL_DOCUMENT",
+        )
+    )
+    assert resp.count == 2
+    assert seen_task_types == ["RETRIEVAL_DOCUMENT", "RETRIEVAL_DOCUMENT"]
+
+
+@pytest.mark.anyio
+async def test_gemini_batch_chunks_over_100_inputs():
+    batch_sizes: list[int] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        reqs = body["requests"]
+        batch_sizes.append(len(reqs))
+        return httpx.Response(
+            200,
+            json={"embeddings": [{"values": [0.01 * (i + 1)] * 384} for i in range(len(reqs))]},
+        )
+
+    inputs = [f"document chunk {i}" for i in range(105)]
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        provider = GeminiEmbeddingProvider(api_key="secret-test-key", client=client)
+        resp = await provider.embed_batch(EmbeddingBatchRequest(inputs=inputs))
+
+    assert batch_sizes == [100, 5]
+    assert resp.count == 105
+    assert len(resp.embeddings) == 105
+    assert resp.dimensions == 384
+
+
+@pytest.mark.anyio
+async def test_gemini_http_403_timeout_and_connect_errors():
+    def handler_403(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(403, json={"error": {"message": "forbidden"}})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler_403)) as client:
+        provider = GeminiEmbeddingProvider(api_key="secret-test-key", client=client)
+        with pytest.raises(EmbeddingConfigurationError, match="authentication failed") as exc_info:
+            await provider.embed(EmbeddingRequest(input="Forbidden"))
+        assert "secret-test-key" not in str(exc_info.value)
+
+    def handler_timeout(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("Timed out", request=request)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler_timeout)) as client:
+        provider = GeminiEmbeddingProvider(api_key="secret-test-key", client=client)
+        with pytest.raises(EmbeddingProviderError, match="timed out") as exc_info:
+            await provider.embed(EmbeddingRequest(input="Timeout"))
+        assert exc_info.value.status_code == 504
+
+    def handler_connect(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("Connection refused", request=request)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler_connect)) as client:
+        provider = GeminiEmbeddingProvider(api_key="secret-test-key", client=client)
+        with pytest.raises(EmbeddingProviderError, match="temporarily unavailable") as exc_info:
+            await provider.embed(EmbeddingRequest(input="Connect error"))
+        assert exc_info.value.status_code == 503
+
+
+@pytest.mark.anyio
+async def test_gemini_malformed_and_non_dict_json_rejected():
+    def handler_bad_json(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=b"{not-valid-json", headers={"Content-Type": "application/json"})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler_bad_json)) as client:
+        provider = GeminiEmbeddingProvider(api_key="secret-test-key", client=client)
+        with pytest.raises(EmbeddingProviderError, match="malformed JSON"):
+            await provider.embed(EmbeddingRequest(input="Bad JSON"))
+
+    def handler_list_json(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=[1, 2, 3])
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler_list_json)) as client:
+        provider = GeminiEmbeddingProvider(api_key="secret-test-key", client=client)
+        with pytest.raises(EmbeddingProviderError, match="unexpected response format"):
+            await provider.embed(EmbeddingRequest(input="List JSON"))
+
+
+@pytest.mark.anyio
+async def test_gemini_invalid_task_type_rejected():
+    provider = GeminiEmbeddingProvider(api_key="secret-test-key")
+    with pytest.raises(EmbeddingConfigurationError, match="Unsupported embedding task_type"):
+        await provider.embed(EmbeddingRequest(input="Hello", task_type="CLASSIFICATION"))
+
+    with pytest.raises(EmbeddingConfigurationError, match="Unsupported embedding task_type"):
+        await provider.embed_batch(
+            EmbeddingBatchRequest(inputs=["Hello"], task_type="SEMANTIC_SIMILARITY")
+        )
+
+
+@pytest.mark.anyio
+async def test_gemini_batch_invalid_vectors_rejected():
+    def handler_missing_values(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"embeddings": [{"wrong_key": [0.1] * 384}]})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler_missing_values)) as client:
+        provider = GeminiEmbeddingProvider(api_key="secret-test-key", client=client)
+        with pytest.raises(EmbeddingProviderError, match="batch item missing values"):
+            await provider.embed_batch(EmbeddingBatchRequest(inputs=["one"]))
+
+    def handler_bad_dims(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"embeddings": [{"values": [0.1] * 384}, {"values": [0.2] * 10}]})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler_bad_dims)) as client:
+        provider = GeminiEmbeddingProvider(api_key="secret-test-key", client=client)
+        with pytest.raises(EmbeddingProviderError, match="invalid vector"):
+            await provider.embed_batch(EmbeddingBatchRequest(inputs=["one", "two"]))
+
+    bad_vec = [0.1] * 383 + [math.nan]
+    raw_body = json.dumps({"embeddings": [{"values": bad_vec}]}, allow_nan=True).encode("utf-8")
+
+    def handler_nan(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=raw_body, headers={"Content-Type": "application/json"})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler_nan)) as client:
+        provider = GeminiEmbeddingProvider(api_key="secret-test-key", client=client)
+        with pytest.raises(EmbeddingProviderError, match="invalid vector"):
+            await provider.embed_batch(EmbeddingBatchRequest(inputs=["one"]))

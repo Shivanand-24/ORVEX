@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Optional
+from typing import List, Optional
 from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -84,6 +84,20 @@ class MessageCreate(MessageBase):
     pass
 
 
+class CitationResponse(BaseModel):
+    """Citation metadata linking an assistant reply to a retrieved knowledge chunk."""
+
+    chunk_id: UUID
+    document_id: UUID
+    document_name: str
+    source_id: UUID
+    source_name: str
+    score: float
+    snippet: str
+
+    model_config = ConfigDict(from_attributes=True)
+
+
 class MessageResponse(BaseModel):
     id: UUID
     conversation_id: UUID
@@ -91,6 +105,7 @@ class MessageResponse(BaseModel):
     content: str
     tokens_used: int
     latency_ms: int
+    citations: List[CitationResponse] = Field(default_factory=list)
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)

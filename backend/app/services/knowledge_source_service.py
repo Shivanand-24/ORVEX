@@ -1,12 +1,14 @@
 from typing import Sequence
 from uuid import UUID
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import BadRequestError, NotFoundError
-from app.models.knowledge import KnowledgeSource
+from app.models.knowledge import KnowledgeDocument, KnowledgeSource
 from app.repositories.knowledge_source_repository import knowledge_source_repository
 from app.repositories.organization_repository import organization_repository
 from app.schemas.knowledge import KnowledgeSourceCreate, KnowledgeSourceResponse, KnowledgeSourceUpdate
+from app.services.document_ingestion_service import DocumentIngestionService
 
 
 class KnowledgeSourceService:
@@ -143,8 +145,17 @@ class KnowledgeSourceService:
         if organization_id is not None and source.organization_id != organization_id:
             raise NotFoundError(f"Knowledge source with ID '{source_id}' not found.")
 
+        path_stmt = select(KnowledgeDocument.storage_path).where(
+            KnowledgeDocument.source_id == source_id
+        )
+        path_res = await db.execute(path_stmt)
+        stored_paths = [row[0] for row in path_res.all() if row[0]]
+
         await knowledge_source_repository.delete(db, source)
         await db.commit()
+
+        for path in stored_paths:
+            DocumentIngestionService.delete_stored_file(path)
 
 
 knowledge_source_service = KnowledgeSourceService()

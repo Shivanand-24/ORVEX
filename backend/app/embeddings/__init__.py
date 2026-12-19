@@ -8,6 +8,7 @@ from app.embeddings.gateway import (
     get_embedding_gateway,
 )
 from app.embeddings.interfaces import BaseEmbeddingProvider
+from app.embeddings.providers.gemini import GeminiEmbeddingProvider
 from app.embeddings.providers.mock import MockEmbeddingProvider
 from app.embeddings.schemas import (
     EmbeddingBatchRequest,
@@ -26,6 +27,7 @@ __all__ = [
     "EmbeddingProviderError",
     "EmbeddingRequest",
     "EmbeddingResponse",
+    "GeminiEmbeddingProvider",
     "MockEmbeddingProvider",
     "get_embedding_gateway",
 ]

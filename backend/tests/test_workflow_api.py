@@ -8,10 +8,25 @@ from app.models.workflow import Workflow, WorkflowStep, WorkflowExecution
 from app.models.agent_execution import AgentExecution
 from app.models.audit import AuditLog
 from app.workflows.dag import WorkflowGraphValidator, DAGValidationError, MAX_WORKFLOW_STEPS
+from app.core.config import settings
+from tests.conftest import TEST_AUTH_SECRET, ensure_admin_user_and_headers
 
 
 @pytest.fixture
-def setup_workflow_data(client: TestClient):
+async def _authenticate_client(
+    client: TestClient,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(settings, "AUTH_SECRET_KEY", TEST_AUTH_SECRET)
+    _, headers = await ensure_admin_user_and_headers(
+        db_session, email="wf-tester@example.com", full_name="WF Tester"
+    )
+    client.headers.update(headers)
+
+
+@pytest.fixture
+def setup_workflow_data(client: TestClient, _authenticate_client):
     # Org 1 with Admin and Member
     org1_res = client.post("/api/v1/organizations", json={"name": "Alpha Corp", "slug": "alpha-corp"})
     org1_id = org1_res.json()["id"]
@@ -486,7 +501,7 @@ async def test_workflow_cross_org_access_404(client: TestClient, setup_workflow_
     assert client.get(f"/api/v1/workflows/{wf_id}?organization_id={org2_id}").status_code == 404
     assert client.patch(f"/api/v1/workflows/{wf_id}?organization_id={org2_id}", json={"name": "Hack"}).status_code == 404
     assert client.delete(f"/api/v1/workflows/{wf_id}?organization_id={org2_id}").status_code == 404
-    assert client.post(f"/api/v1/workflows/{wf_id}/execute", json={"organization_id": org2_id}).status_code == 404
+    assert client.post(f"/api/v1/workflows/{wf_id}/execute?organization_id={org2_id}", json={"organization_id": org2_id}).status_code == 404
 
 
 @pytest.mark.anyio
@@ -561,7 +576,7 @@ async def test_execute_draft_workflow_rejected(client: TestClient, setup_workflo
     )
     wf_id = res.json()["id"]
 
-    exec_res = client.post(f"/api/v1/workflows/{wf_id}/execute", json={"organization_id": org_id})
+    exec_res = client.post(f"/api/v1/workflows/{wf_id}/execute?organization_id={org_id}", json={"organization_id": org_id})
     assert exec_res.status_code == 400
     assert "active" in exec_res.json()["detail"].lower()
 
@@ -583,7 +598,7 @@ async def test_execute_workflow_no_steps_rejected(client: TestClient, setup_work
     )
     wf_id = res.json()["id"]
 
-    exec_res = client.post(f"/api/v1/workflows/{wf_id}/execute", json={"organization_id": org_id})
+    exec_res = client.post(f"/api/v1/workflows/{wf_id}/execute?organization_id={org_id}", json={"organization_id": org_id})
     assert exec_res.status_code == 400
     assert "configured steps" in exec_res.json()["detail"].lower()
 
@@ -614,7 +629,7 @@ async def test_execute_active_workflow_success(client: TestClient, setup_workflo
     wf_id = res.json()["id"]
 
     exec_res = client.post(
-        f"/api/v1/workflows/{wf_id}/execute",
+        f"/api/v1/workflows/{wf_id}/execute?organization_id={org_id}",
         json={"organization_id": org_id, "trigger_payload": {"ticket_id": 101}},
     )
     assert exec_res.status_code == 201
@@ -648,7 +663,7 @@ async def test_execute_workflow_delegates_to_agent_execution(client: TestClient,
     wf_id = res.json()["id"]
 
     exec_res = client.post(
-        f"/api/v1/workflows/{wf_id}/execute",
+        f"/api/v1/workflows/{wf_id}/execute?organization_id={org_id}",
         json={"organization_id": org_id},
     )
     assert exec_res.status_code == 201
@@ -685,7 +700,7 @@ async def test_get_workflow_execution_by_id(client: TestClient, setup_workflow_d
     )
     wf_id = wf_res.json()["id"]
 
-    exec_res = client.post(f"/api/v1/workflows/{wf_id}/execute", json={"organization_id": org_id})
+    exec_res = client.post(f"/api/v1/workflows/{wf_id}/execute?organization_id={org_id}", json={"organization_id": org_id})
     exec_id = exec_res.json()["id"]
 
     get_res = client.get(f"/api/v1/workflows/executions/{exec_id}?organization_id={org_id}")
@@ -714,7 +729,7 @@ async def test_get_workflow_execution_cross_org_404(client: TestClient, setup_wo
         },
     )
     wf_id = wf_res.json()["id"]
-    exec_res = client.post(f"/api/v1/workflows/{wf_id}/execute", json={"organization_id": org1_id})
+    exec_res = client.post(f"/api/v1/workflows/{wf_id}/execute?organization_id={org1_id}", json={"organization_id": org1_id})
     exec_id = exec_res.json()["id"]
 
     # Wrong org lookup
@@ -747,7 +762,7 @@ async def test_workflow_execution_pauses_for_approval(client: TestClient, setup_
     )
     wf_id = res.json()["id"]
 
-    exec_res = client.post(f"/api/v1/workflows/{wf_id}/execute", json={"organization_id": org_id})
+    exec_res = client.post(f"/api/v1/workflows/{wf_id}/execute?organization_id={org_id}", json={"organization_id": org_id})
     assert exec_res.status_code == 201
     exec_data = exec_res.json()
     assert exec_data["status"] == "waiting_approval"
@@ -780,16 +795,19 @@ async def test_workflow_approval_by_non_member_rejected(client: TestClient, setu
         },
     )
     wf_id = res.json()["id"]
-    exec_res = client.post(f"/api/v1/workflows/{wf_id}/execute", json={"organization_id": org1_id})
+    exec_res = client.post(f"/api/v1/workflows/{wf_id}/execute?organization_id={org1_id}", json={"organization_id": org1_id})
     exec_id = exec_res.json()["id"]
 
-    # Non-member attempts approval
+    # Non-member authenticates as Org 2 user and attempts approval on Org 1 -> 403 Forbidden
+    from tests.conftest import make_auth_headers
+
     appr_res = client.post(
         f"/api/v1/workflows/executions/{exec_id}/approve?organization_id={org1_id}",
         json={"user_id": user3_id},
+        headers=make_auth_headers(uuid.UUID(user3_id)),
     )
-    assert appr_res.status_code == 400
-    assert "not an active member" in appr_res.json()["detail"].lower()
+    assert appr_res.status_code == 403
+    assert "denied" in appr_res.json()["detail"].lower()
 
 
 @pytest.mark.anyio
@@ -813,7 +831,7 @@ async def test_workflow_approval_resumes_to_completion(client: TestClient, setup
         },
     )
     wf_id = res.json()["id"]
-    exec_res = client.post(f"/api/v1/workflows/{wf_id}/execute", json={"organization_id": org_id})
+    exec_res = client.post(f"/api/v1/workflows/{wf_id}/execute?organization_id={org_id}", json={"organization_id": org_id})
     exec_id = exec_res.json()["id"]
     assert exec_res.json()["status"] == "waiting_approval"
 
@@ -850,7 +868,7 @@ async def test_repeated_approval_rejected(client: TestClient, setup_workflow_dat
         },
     )
     wf_id = res.json()["id"]
-    exec_res = client.post(f"/api/v1/workflows/{wf_id}/execute", json={"organization_id": org_id})
+    exec_res = client.post(f"/api/v1/workflows/{wf_id}/execute?organization_id={org_id}", json={"organization_id": org_id})
     exec_id = exec_res.json()["id"]
 
     # First approval succeeds
@@ -893,7 +911,7 @@ async def test_workflow_cancellation_waiting_approval(client: TestClient, setup_
         },
     )
     wf_id = res.json()["id"]
-    exec_res = client.post(f"/api/v1/workflows/{wf_id}/execute", json={"organization_id": org_id})
+    exec_res = client.post(f"/api/v1/workflows/{wf_id}/execute?organization_id={org_id}", json={"organization_id": org_id})
     exec_id = exec_res.json()["id"]
 
     cancel_res = client.post(
@@ -923,7 +941,7 @@ async def test_workflow_cancellation_terminal_state_rejected(client: TestClient,
         },
     )
     wf_id = res.json()["id"]
-    exec_res = client.post(f"/api/v1/workflows/{wf_id}/execute", json={"organization_id": org_id})
+    exec_res = client.post(f"/api/v1/workflows/{wf_id}/execute?organization_id={org_id}", json={"organization_id": org_id})
     exec_id = exec_res.json()["id"]
     assert exec_res.json()["status"] == "completed"
 
@@ -964,7 +982,7 @@ async def test_workflow_execution_audit_logging_privacy(client: TestClient, setu
 
     # 1. Trigger -> emits workflow.execution.triggered and workflow.execution.waiting_approval
     exec_res = client.post(
-        f"/api/v1/workflows/{wf_id}/execute",
+        f"/api/v1/workflows/{wf_id}/execute?organization_id={org_id}",
         json={"organization_id": org_id, "trigger_payload": {"secret_token": "super_secret_token_123"}},
     )
     exec_id = exec_res.json()["id"]

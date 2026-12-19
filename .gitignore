@@ -12,6 +12,12 @@ venv/
 
 dist/
 build/
-
+.reports/
 .vscode/
 .DS_Store
+
+# Local development environment
+devinspect-env/
+
+# Generated reports
+reports/

@@ -7,6 +7,22 @@ from app.llm.gateway import LLMGateway, get_llm_gateway
 from app.llm.interfaces import BaseLLMProvider
 from app.llm.schemas import LLMRequest, LLMResponse, ProviderMetadata
 from app.main import app
+from sqlalchemy.ext.asyncio import AsyncSession
+from app.core.config import settings
+from tests.conftest import TEST_AUTH_SECRET, ensure_admin_user_and_headers
+
+
+@pytest.fixture(autouse=True)
+async def _authenticate_client(
+    client: TestClient,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(settings, "AUTH_SECRET_KEY", TEST_AUTH_SECRET)
+    _, headers = await ensure_admin_user_and_headers(
+        db_session, email="chat-tester@example.com", full_name="Chat Tester"
+    )
+    client.headers.update(headers)
 
 
 # ==========================================
@@ -67,21 +83,22 @@ async def test_assistant_chat_turn_success(client: TestClient, setup_chat_conver
 @pytest.mark.anyio
 async def test_assistant_chat_multi_turn_history(client: TestClient, setup_chat_conversation):
     conv_id = setup_chat_conversation["conv_id"]
+    org_id = setup_chat_conversation["org_id"]
 
     # Turn 1
-    res1 = client.post(f"/api/v1/assistant/conversations/{conv_id}/chat", json={"content": "Turn 1"})
+    res1 = client.post(f"/api/v1/assistant/conversations/{conv_id}/chat?organization_id={org_id}", json={"content": "Turn 1"})
     assert res1.status_code == 200
 
     # Turn 2
-    res2 = client.post(f"/api/v1/assistant/conversations/{conv_id}/chat", json={"content": "Turn 2"})
+    res2 = client.post(f"/api/v1/assistant/conversations/{conv_id}/chat?organization_id={org_id}", json={"content": "Turn 2"})
     assert res2.status_code == 200
 
     # Turn 3
-    res3 = client.post(f"/api/v1/assistant/conversations/{conv_id}/chat", json={"content": "Turn 3"})
+    res3 = client.post(f"/api/v1/assistant/conversations/{conv_id}/chat?organization_id={org_id}", json={"content": "Turn 3"})
     assert res3.status_code == 200
 
     # Check that 6 total messages exist chronologically
-    list_res = client.get(f"/api/v1/assistant/conversations/{conv_id}/messages")
+    list_res = client.get(f"/api/v1/assistant/conversations/{conv_id}/messages?organization_id={org_id}")
     assert list_res.status_code == 200
     messages = list_res.json()
     assert len(messages) == 6
@@ -91,6 +108,7 @@ async def test_assistant_chat_multi_turn_history(client: TestClient, setup_chat_
 @pytest.mark.anyio
 async def test_assistant_chat_model_and_system_override(client: TestClient, setup_chat_conversation):
     conv_id = setup_chat_conversation["conv_id"]
+    org_id = setup_chat_conversation["org_id"]
 
     payload = {
         "content": "Analyze compliance regulations",
@@ -99,7 +117,7 @@ async def test_assistant_chat_model_and_system_override(client: TestClient, setu
         "temperature": 0.2,
         "max_tokens": 1000,
     }
-    res = client.post(f"/api/v1/assistant/conversations/{conv_id}/chat", json=payload)
+    res = client.post(f"/api/v1/assistant/conversations/{conv_id}/chat?organization_id={org_id}", json=payload)
     assert res.status_code == 200
     data = res.json()
     assert data["model"] == "gpt-4o"
@@ -108,15 +126,17 @@ async def test_assistant_chat_model_and_system_override(client: TestClient, setu
 @pytest.mark.anyio
 async def test_assistant_chat_blank_prompt_rejected(client: TestClient, setup_chat_conversation):
     conv_id = setup_chat_conversation["conv_id"]
+    org_id = setup_chat_conversation["org_id"]
 
-    res = client.post(f"/api/v1/assistant/conversations/{conv_id}/chat", json={"content": "   "})
+    res = client.post(f"/api/v1/assistant/conversations/{conv_id}/chat?organization_id={org_id}", json={"content": "   "})
     assert res.status_code in (400, 422)
 
 
 @pytest.mark.anyio
-async def test_assistant_chat_conversation_not_found(client: TestClient):
+async def test_assistant_chat_conversation_not_found(client: TestClient, setup_chat_conversation):
+    org_id = setup_chat_conversation["org_id"]
     random_conv_id = str(uuid.uuid4())
-    res = client.post(f"/api/v1/assistant/conversations/{random_conv_id}/chat", json={"content": "Hello"})
+    res = client.post(f"/api/v1/assistant/conversations/{random_conv_id}/chat?organization_id={org_id}", json={"content": "Hello"})
     assert res.status_code == 404
     assert "not found" in res.json()["detail"].lower()
 
@@ -150,12 +170,13 @@ async def test_assistant_chat_provider_failure_persists_user_message_only(client
     app.dependency_overrides[get_llm_gateway] = lambda: failing_gateway
 
     try:
-        res = client.post(f"/api/v1/assistant/conversations/{conv_id}/chat", json={"content": "This prompt is saved in Tx 1"})
+        org_id = setup_chat_conversation["org_id"]
+        res = client.post(f"/api/v1/assistant/conversations/{conv_id}/chat?organization_id={org_id}", json={"content": "This prompt is saved in Tx 1"})
         assert res.status_code == 429
         assert "rate limit exceeded" in res.json()["detail"].lower()
 
         # Verify Transaction 1 persisted user message, but Transaction 2 never created an assistant message
-        list_res = client.get(f"/api/v1/assistant/conversations/{conv_id}/messages")
+        list_res = client.get(f"/api/v1/assistant/conversations/{conv_id}/messages?organization_id={org_id}")
         assert list_res.status_code == 200
         messages = list_res.json()
         assert len(messages) == 1

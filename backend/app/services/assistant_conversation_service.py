@@ -15,33 +15,22 @@ class AssistantConversationService:
     """Business logic, tenant isolation, and transaction boundaries for Conversations."""
 
     async def create_conversation(
-        self, db: AsyncSession, schema: ConversationCreate
+        self,
+        db: AsyncSession,
+        schema: ConversationCreate,
+        *,
+        actor_user_id: UUID | None = None,
     ) -> ConversationResponse:
         # Validate organization existence
         org = await organization_repository.get_by_id(db, schema.organization_id)
         if not org:
             raise NotFoundError(f"Organization with ID '{schema.organization_id}' not found.")
 
-        # Resolve or validate user_id
-        user_id = schema.user_id
-        if user_id is not None:
-            user = await user_repository.get_by_id(db, user_id)
-            if not user:
-                raise NotFoundError(f"User with ID '{user_id}' not found.")
-        else:
-            # Fallback to first member of organization
-            members = await membership_repository.list_by_organization(db, schema.organization_id, limit=1)
-            if members:
-                user_id = members[0].user_id
-            else:
-                # Fallback to any registered user
-                users = await user_repository.list(db, limit=1)
-                if users:
-                    user_id = users[0].id
-                else:
-                    raise BadRequestError(
-                        "user_id is required to create a conversation when no registered user exists."
-                    )
+        # Always bind conversation to the authenticated caller when provided.
+        # Do not trust client-supplied user_id or fall back to arbitrary DB users.
+        if actor_user_id is None:
+            raise BadRequestError("Authenticated user context is required to create a conversation.")
+        user_id = actor_user_id
 
         title = schema.title.strip() if schema.title else "New Conversation"
         if not title:

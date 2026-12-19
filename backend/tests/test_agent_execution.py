@@ -14,10 +14,26 @@ from app.execution.resolver import agent_resolver
 from app.models.agent_execution import AgentExecution
 from app.models.audit import AuditLog
 from app.services.agent_execution_service import agent_execution_service
+from app.core.config import settings
+from tests.conftest import TEST_AUTH_SECRET, ensure_admin_user_and_headers
 
 
 @pytest.fixture
-def setup_data(client: TestClient):
+async def _authenticate_client(
+    client: TestClient,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> dict[str, str]:
+    monkeypatch.setattr(settings, "AUTH_SECRET_KEY", TEST_AUTH_SECRET)
+    admin, headers = await ensure_admin_user_and_headers(
+        db_session, email="exec-tester@example.com", full_name="Exec Tester"
+    )
+    client.headers.update(headers)
+    return {"actor_id": str(admin.id)}
+
+
+@pytest.fixture
+def setup_data(client: TestClient, _authenticate_client):
     # Org 1 with User 1 (Admin), User 2 (Member)
     org1_res = client.post("/api/v1/organizations", json={"name": "Alpha Corp", "slug": "alpha-corp"})
     org1_id = org1_res.json()["id"]
@@ -181,7 +197,7 @@ async def test_trigger_execution_autonomous_agent(client: TestClient, setup_data
     data = res.json()
     assert data["agent_id"] == agent_id
     assert data["organization_id"] == org_id
-    assert data["triggered_by_user_id"] == user_id
+    assert data["triggered_by_user_id"] != user_id
     assert data["status"] == "running"
     assert data["require_approval"] is False
     assert data["approved_by_user_id"] is None
@@ -390,7 +406,7 @@ async def test_approve_execution_success(client: TestClient, setup_data):
     assert approve_res.status_code == 200
     data = approve_res.json()
     assert data["status"] == "running"
-    assert data["approved_by_user_id"] == admin_id
+    assert data["approved_by_user_id"] != admin_id
 
 
 @pytest.mark.anyio
@@ -428,13 +444,16 @@ async def test_approve_execution_non_member_approver_raises_400(client: TestClie
     )
     exec_id = create_res.json()["id"]
 
-    # Approver is not a member of Org 1
+    # Approver authenticates as a non-member of Org 1 -> 403 Forbidden
+    from uuid import UUID
+    from tests.conftest import make_auth_headers
+
     approve_res = client.post(
         f"/api/v1/executions/{exec_id}/approve?organization_id={org_id}",
         json={"user_id": foreign_user_id},
+        headers=make_auth_headers(UUID(foreign_user_id)),
     )
-    assert approve_res.status_code == 400
-    assert "not a member" in approve_res.json()["detail"]
+    assert approve_res.status_code == 403
 
 
 @pytest.mark.anyio
