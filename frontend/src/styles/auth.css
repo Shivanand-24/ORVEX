@@ -1,0 +1,256 @@
+/* =========================================================
+   ORVEX AUTHENTICATION PAGES & LOADING STATE
+   ========================================================= */
+
+.auth-page {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: var(--orvex-bg);
+}
+
+.auth-card {
+  width: 100%;
+  max-width: 420px;
+  background: var(--orvex-surface);
+  border: 1px solid var(--orvex-border);
+  border-radius: var(--radius-lg);
+  padding: 32px 28px;
+  box-shadow: 0 12px 32px rgba(23, 26, 25, 0.06);
+}
+
+.auth-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 24px;
+}
+
+.auth-brand-mark {
+  width: 34px;
+  height: 34px;
+  border-radius: var(--radius-md);
+  background: var(--orvex-brand);
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 700;
+  font-size: 16px;
+  letter-spacing: 0.04em;
+}
+
+.auth-brand-text {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.2;
+}
+
+.auth-brand-text strong {
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--orvex-text);
+}
+
+.auth-brand-text span {
+  font-size: 11px;
+  color: var(--orvex-text-muted);
+}
+
+.auth-header h1 {
+  margin: 0 0 6px;
+  font-size: 22px;
+  font-weight: 600;
+  color: var(--orvex-text);
+}
+
+.auth-header p {
+  margin: 0 0 22px;
+  font-size: 13.5px;
+  color: var(--orvex-text-secondary);
+}
+
+.auth-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  margin-bottom: 16px;
+  border-radius: var(--radius-md);
+  background: var(--orvex-danger-bg);
+  border: 1px solid rgba(182, 69, 69, 0.28);
+  color: var(--orvex-danger);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.auth-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.auth-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.auth-field label {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--orvex-text);
+}
+
+.auth-input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.auth-input {
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--orvex-border);
+  background: var(--orvex-surface);
+  color: var(--orvex-text);
+  font-size: 14px;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.auth-input.has-toggle {
+  padding-right: 40px;
+}
+
+.auth-input:focus {
+  outline: none;
+  border-color: var(--orvex-brand);
+  box-shadow: 0 0 0 3px var(--orvex-brand-subtle);
+}
+
+.auth-input:disabled {
+  background: var(--orvex-surface-subtle);
+  color: var(--orvex-text-muted);
+}
+
+.auth-password-toggle {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--orvex-text-secondary);
+}
+
+.auth-password-toggle:hover {
+  background: var(--orvex-surface-subtle);
+  color: var(--orvex-text);
+}
+
+.auth-hint {
+  font-size: 11.5px;
+  color: var(--orvex-text-muted);
+}
+
+.auth-submit {
+  margin-top: 4px;
+  width: 100%;
+  padding: 11px 16px;
+  border: none;
+  border-radius: var(--radius-md);
+  background: var(--orvex-brand);
+  color: #ffffff;
+  font-size: 14px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  transition: background 0.15s ease, opacity 0.15s ease;
+}
+
+.auth-submit:hover:not(:disabled) {
+  background: var(--orvex-brand-dark);
+}
+
+.auth-submit:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+
+.auth-footer {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--orvex-border);
+  text-align: center;
+  font-size: 13px;
+  color: var(--orvex-text-secondary);
+}
+
+.auth-footer a {
+  color: var(--orvex-brand);
+  font-weight: 600;
+}
+
+.auth-footer a:hover {
+  text-decoration: underline;
+}
+
+/* Session restoration loading screen */
+.auth-loading-screen {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--orvex-bg);
+  padding: 24px;
+}
+
+.auth-loading-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  color: var(--orvex-text-secondary);
+  font-size: 13.5px;
+}
+
+.auth-spinner {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 2.5px solid var(--orvex-border);
+  border-top-color: var(--orvex-brand);
+  animation: auth-spin 0.75s linear infinite;
+}
+
+.auth-spinner-sm {
+  width: 15px;
+  height: 15px;
+  border-width: 2px;
+  border-color: rgba(255, 255, 255, 0.35);
+  border-top-color: #ffffff;
+}
+
+@keyframes auth-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (max-width: 480px) {
+  .auth-card {
+    padding: 24px 18px;
+  }
+}

@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useAuth } from "../../contexts/AuthContext";
 import { Database, FileText, Plus, RefreshCw, Search, Trash2, Upload } from "lucide-react";
 import Modal from "../../components/common/Modal";
 import StatusBadge from "../../components/common/StatusBadge";
@@ -26,7 +27,9 @@ function formatDate(isoString: string) {
 type FilterTab = "all" | "rag-ready" | "processing" | "indexing" | "failed";
 
 function Knowledge() {
-  const [organizationId, setOrganizationId] = useState<string | null>(null);
+  const { activeOrganization, isLoading: authLoading } = useAuth();
+  const organizationId = activeOrganization?.id ?? null;
+  const loadVersionRef = useRef(0);
   const [sources, setSources] = useState<ApiKnowledgeSource[]>([]);
   const [documents, setDocuments] = useState<ApiKnowledgeDocument[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -51,42 +54,53 @@ function Knowledge() {
   const [isMutatingDoc, setIsMutatingDoc] = useState(false);
 
   const loadKnowledgeData = useCallback(async () => {
+    if (authLoading) return;
+    const version = ++loadVersionRef.current;
+
+    if (!organizationId) {
+      setSources([]);
+      setDocuments([]);
+      setSelectedDocumentId(null);
+      setNewDocSource("");
+      setIsLoading(false);
+      return;
+    }
+
     setIsLoading(true);
+    setSources([]);
+    setDocuments([]);
+    setSelectedDocumentId(null);
+    setNewDocSource("");
+
     try {
-      const orgs = await apiClient.organizations.list();
-      const activeOrgId = orgs[0]?.id ?? null;
-      setOrganizationId(activeOrgId);
-
-      if (!activeOrgId) {
-        setSources([]);
-        setDocuments([]);
-        setSelectedDocumentId(null);
-        return;
-      }
-
       const fetchedSources = await apiClient.knowledge.sources.list({
-        organization_id: activeOrgId,
+        organization_id: organizationId,
       });
+      if (version !== loadVersionRef.current) return;
       setSources(fetchedSources);
-      setNewDocSource((prev) => prev || fetchedSources[0]?.id || "");
+      setNewDocSource(fetchedSources[0]?.id || "");
 
       const docArrays = await Promise.all(
         fetchedSources.map((src) =>
-          apiClient.knowledge.documents.list(src.id, { organization_id: activeOrgId })
+          apiClient.knowledge.documents.list(src.id, { organization_id: organizationId })
         )
       );
+      if (version !== loadVersionRef.current) return;
       const mergedDocs = docArrays.flat();
       setDocuments(mergedDocs);
       setSelectedDocumentId((prev) =>
         prev && mergedDocs.some((d) => d.id === prev) ? prev : mergedDocs[0]?.id ?? null
       );
     } catch (err) {
+      if (version !== loadVersionRef.current) return;
       const msg = err instanceof Error ? err.message : "Failed to load knowledge data.";
       toastService.show("Knowledge Load Failed", msg, "error");
     } finally {
-      setIsLoading(false);
+      if (version === loadVersionRef.current) {
+        setIsLoading(false);
+      }
     }
-  }, []);
+  }, [authLoading, organizationId]);
 
   useEffect(() => {
     void loadKnowledgeData();

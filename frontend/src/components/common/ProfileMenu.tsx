@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { LogOut, Settings, Shield, User, Building2 } from "lucide-react";
+import { useAuth } from "../../contexts/AuthContext";
 import { toastService } from "../../services/toastService";
 
 type ProfileMenuProps = {
@@ -8,9 +9,18 @@ type ProfileMenuProps = {
   onClose: () => void;
 };
 
+function getUserInitials(fullName?: string | null): string {
+  const cleaned = (fullName ?? "").trim();
+  if (!cleaned) return "U";
+  const parts = cleaned.split(/\s+/);
+  if (parts.length === 1) return parts[0].slice(0, 1).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
+
 function ProfileMenu({ isOpen, onClose }: ProfileMenuProps) {
   const menuRef = useRef<HTMLDivElement>(null);
   const navigate = useNavigate();
+  const { user, activeOrganization, logout } = useAuth();
 
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
@@ -32,18 +42,22 @@ function ProfileMenu({ isOpen, onClose }: ProfileMenuProps) {
   };
 
   const handleSignOut = () => {
-    toastService.show("Sign Out Executed", "Frontend demonstration mode (no active session).", "info");
+    logout();
     onClose();
+    toastService.show("Signed Out", "Your session has been ended.", "info");
+    navigate("/login", { replace: true });
   };
 
   return (
     <div className="profile-dropdown-menu" ref={menuRef} aria-label="Profile Menu">
       <div className="profile-menu-header">
-        <div className="profile-menu-avatar">S</div>
+        <div className="profile-menu-avatar">{getUserInitials(user?.full_name)}</div>
         <div>
-          <strong>Shivanand</strong>
-          <span>shivanand@orvex.ai</span>
-          <span className="profile-menu-badge">Administrator</span>
+          <strong>{user?.full_name || "User"}</strong>
+          <span>{user?.email || ""}</span>
+          <span className="profile-menu-badge">
+            {activeOrganization?.name || "No workspace"}
+          </span>
         </div>
       </div>
 

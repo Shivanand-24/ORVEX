@@ -15,8 +15,9 @@ import {
   X,
   Zap,
 } from "lucide-react";
+import { useAuth } from "../../contexts/AuthContext";
 import { apiClient } from "../../services/apiClient";
-import type { ApiCitation, ApiOrganization } from "../../services/apiClient";
+import type { ApiCitation } from "../../services/apiClient";
 import { toastService } from "../../services/toastService";
 import type {
   AssistantCitation,
@@ -101,10 +102,17 @@ function createOptimisticUserMessage(content: string): AssistantMessage {
 }
 
 function Assistant() {
-  const [organizations, setOrganizations] = useState<ApiOrganization[]>([]);
-  const [activeOrgId, setActiveOrgId] = useState<string | null>(null);
-  const [activeUserId, setActiveUserId] = useState<string | null>(null);
-  const [isLoadingOrg, setIsLoadingOrg] = useState(true);
+  const {
+    user,
+    organizations,
+    activeOrganization,
+    isLoading: authLoading,
+    refreshOrganizations,
+  } = useAuth();
+  const activeOrgId = activeOrganization?.id ?? null;
+  const activeUserId = user?.id ?? null;
+  const isLoadingOrg = authLoading;
+  const orgRequestVersionRef = useRef(0);
 
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
@@ -118,11 +126,14 @@ function Assistant() {
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
-  const loadConversations = useCallback(async (orgId: string) => {
+  const loadConversations = useCallback(async (orgId: string, requestVersion?: number) => {
     try {
       const apiConvs = await apiClient.assistant.conversations.list({
         organization_id: orgId,
       });
+      if (requestVersion !== undefined && requestVersion !== orgRequestVersionRef.current) {
+        return;
+      }
       const mappedConvs: Conversation[] = apiConvs.map((conv) => ({
         id: conv.id,
         title: conv.title,
@@ -138,6 +149,9 @@ function Assistant() {
         setMessages([]);
       }
     } catch (err) {
+      if (requestVersion !== undefined && requestVersion !== orgRequestVersionRef.current) {
+        return;
+      }
       console.error("Failed to load conversations:", err);
       toastService.show(
         "Error loading conversations",
@@ -148,49 +162,19 @@ function Assistant() {
   }, []);
 
   useEffect(() => {
-    let isMounted = true;
-    async function init() {
-      try {
-        setIsLoadingOrg(true);
-        const [orgs, users] = await Promise.all([
-          apiClient.organizations.list(),
-          apiClient.users.list().catch(() => []),
-        ]);
-        if (!isMounted) return;
-        setOrganizations(orgs);
-        if (users.length > 0) {
-          setActiveUserId(users[0].id);
-        }
-        if (orgs.length > 0) {
-          const primaryOrg = orgs[0];
-          setActiveOrgId(primaryOrg.id);
-          await loadConversations(primaryOrg.id);
-        } else {
-          // Do NOT silently create organization on mount
-          setConversations([]);
-          setActiveConversationId(null);
-          setMessages([]);
-        }
-      } catch (err) {
-        if (!isMounted) return;
-        console.error("Failed to initialize organization context:", err);
-        toastService.show(
-          "Initialization Error",
-          "Could not load organization context. Please ensure backend is running.",
-          "error"
-        );
-      } finally {
-        if (isMounted) {
-          setIsLoadingOrg(false);
-        }
-      }
-    }
+    if (authLoading) return;
+    const version = ++orgRequestVersionRef.current;
 
-    init();
-    return () => {
-      isMounted = false;
-    };
-  }, [loadConversations]);
+    // Immediately clear tenant-scoped data so previous org data never flashes
+    setConversations([]);
+    setActiveConversationId(null);
+    setMessages([]);
+    setExpandedCitations({});
+
+    if (activeOrgId) {
+      void loadConversations(activeOrgId, version);
+    }
+  }, [activeOrgId, authLoading, loadConversations]);
 
   useEffect(() => {
     if (!activeConversationId || !activeOrgId) {
@@ -260,39 +244,19 @@ function Assistant() {
   const handleBootstrapOrganization = async () => {
     try {
       const newOrg = await apiClient.organizations.create({
-        name: "Acme Corporation",
-        slug: "acme-corp",
+        name: "My Workspace",
       });
-      let resolvedUserId = activeUserId;
-      if (!resolvedUserId) {
-        try {
-          const newUser = await apiClient.users.create({
-            email: "admin@acme.corp",
-            full_name: "Acme Admin",
-          });
-          resolvedUserId = newUser.id;
-          setActiveUserId(newUser.id);
-          await apiClient.memberships.add(newOrg.id, {
-            user_id: newUser.id,
-            role: "admin",
-          });
-        } catch {
-          // Non-blocking
-        }
-      }
-      setOrganizations([newOrg]);
-      setActiveOrgId(newOrg.id);
-      await loadConversations(newOrg.id);
+      await refreshOrganizations(newOrg.id);
       toastService.show(
-        "Organization Initialized",
-        "Created Acme Corporation development organization.",
+        "Workspace Created",
+        `Created ${newOrg.name} and assigned you as admin.`,
         "success"
       );
     } catch (err) {
       console.error("Failed to initialize organization:", err);
       toastService.show(
         "Setup Error",
-        "Failed to create development organization.",
+        "Failed to create workspace organization.",
         "error"
       );
     }

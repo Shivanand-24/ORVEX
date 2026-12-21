@@ -246,103 +246,207 @@ export interface ApiWorkflowExecution {
 }
 
 
+export interface ApiRegisterRequest {
+  email: string;
+  full_name: string;
+  password: string;
+}
+
+export interface ApiLoginRequest {
+  email: string;
+  password: string;
+}
+
+export interface ApiTokenResponse {
+  access_token: string;
+  token_type: string;
+  expires_in: number;
+}
+
+export const ACCESS_TOKEN_STORAGE_KEY = 'orvex_access_token';
+
+const PUBLIC_AUTH_ENDPOINTS = new Set(['/auth/login', '/auth/register']);
+
+type UnauthorizedHandler = () => void;
+let unauthorizedHandler: UnauthorizedHandler | null = null;
+
+export class ApiError extends Error {
+  status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+  }
+}
+
+export function getAccessToken(): string | null {
+  try {
+    return window.localStorage.getItem(ACCESS_TOKEN_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setAccessToken(token: string): void {
+  try {
+    window.localStorage.setItem(ACCESS_TOKEN_STORAGE_KEY, token);
+  } catch {
+    // ignore storage errors (e.g. private browsing restrictions)
+  }
+}
+
+export function clearAccessToken(): void {
+  try {
+    window.localStorage.removeItem(ACCESS_TOKEN_STORAGE_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function setUnauthorizedHandler(handler: UnauthorizedHandler | null): void {
+  unauthorizedHandler = handler;
+}
+
+function buildAuthHeaders(extraHeaders?: HeadersInit, includeJsonContentType = true): Record<string, string> {
+  const headers: Record<string, string> = {};
+  if (includeJsonContentType) {
+    headers['Content-Type'] = 'application/json';
+  }
+  if (extraHeaders) {
+    if (extraHeaders instanceof Headers) {
+      extraHeaders.forEach((value, key) => {
+        headers[key] = value;
+      });
+    } else if (Array.isArray(extraHeaders)) {
+      for (const [key, value] of extraHeaders) {
+        headers[key] = value;
+      }
+    } else {
+      Object.assign(headers, extraHeaders);
+    }
+  }
+  const token = getAccessToken();
+  if (token && !headers.Authorization) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+  return headers;
+}
+
+async function parseErrorMessage(response: Response): Promise<string> {
+  const fallback =
+    response.status >= 500
+      ? 'An unexpected server error occurred. Please try again.'
+      : `Request failed (${response.status}).`;
+
+  try {
+    const errBody = await response.json();
+    if (typeof errBody?.detail === 'string' && errBody.detail.trim()) {
+      return errBody.detail.trim();
+    }
+    if (Array.isArray(errBody?.detail) && errBody.detail.length > 0) {
+      const firstMsg = errBody.detail[0]?.msg;
+      if (typeof firstMsg === 'string' && firstMsg.trim()) {
+        return firstMsg.trim();
+      }
+    }
+    if (typeof errBody?.message === 'string' && errBody.message.trim()) {
+      return errBody.message.trim();
+    }
+  } catch {
+    // ignore non-JSON error body
+  }
+  return fallback;
+}
+
+async function handleResponseError(endpoint: string, response: Response): Promise<never> {
+  const message = await parseErrorMessage(response);
+  const pathOnly = endpoint.split('?')[0];
+  if (response.status === 401 && !PUBLIC_AUTH_ENDPOINTS.has(pathOnly)) {
+    unauthorizedHandler?.();
+  }
+  throw new ApiError(response.status, message);
+}
+
 export const apiClient = {
 
 
   baseUrl: API_BASE_URL,
 
   async get<T>(endpoint: string, options?: RequestInit): Promise<T> {
+    const { headers, ...rest } = options ?? {};
     const response = await fetch(`${API_BASE_URL}${endpoint}`, {
       method: 'GET',
-      headers: {
-        'Content-Type': 'application/json',
-        ...options?.headers,
-      },
-      ...options,
+      headers: buildAuthHeaders(headers, true),
+      ...rest,
     });
 
     if (!response.ok) {
-      throw new Error(`API error: ${response.status} ${response.statusText}`);
+      return handleResponseError(endpoint, response);
     }
 
     return response.json();
   },
 
   async post<T>(endpoint: string, body: unknown, options?: RequestInit): Promise<T> {
+    const { headers, ...rest } = options ?? {};
     const response = await fetch(`${API_BASE_URL}${endpoint}`, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...options?.headers,
-      },
+      headers: buildAuthHeaders(headers, true),
       body: JSON.stringify(body),
-      ...options,
+      ...rest,
     });
 
     if (!response.ok) {
-      throw new Error(`API error: ${response.status} ${response.statusText}`);
+      return handleResponseError(endpoint, response);
     }
 
     return response.json();
   },
 
   async postFormData<T>(endpoint: string, formData: FormData, options?: RequestInit): Promise<T> {
+    const { headers, ...rest } = options ?? {};
     const response = await fetch(`${API_BASE_URL}${endpoint}`, {
       method: 'POST',
-      headers: {
-        ...options?.headers,
-      },
+      headers: buildAuthHeaders(headers, false),
       body: formData,
-      ...options,
+      ...rest,
     });
 
     if (!response.ok) {
-      let detail = `${response.status} ${response.statusText}`;
-      try {
-        const errBody = await response.json();
-        if (errBody?.detail) {
-          detail = errBody.detail;
-        }
-      } catch {
-        // ignore non-JSON error body
-      }
-      throw new Error(detail);
+      return handleResponseError(endpoint, response);
     }
 
     return response.json();
   },
 
   async patch<T>(endpoint: string, body: unknown, options?: RequestInit): Promise<T> {
+    const { headers, ...rest } = options ?? {};
     const response = await fetch(`${API_BASE_URL}${endpoint}`, {
       method: 'PATCH',
-      headers: {
-        'Content-Type': 'application/json',
-        ...options?.headers,
-      },
+      headers: buildAuthHeaders(headers, true),
       body: JSON.stringify(body),
-      ...options,
+      ...rest,
     });
 
     if (!response.ok) {
-      throw new Error(`API error: ${response.status} ${response.statusText}`);
+      return handleResponseError(endpoint, response);
     }
 
     return response.json();
   },
 
   async put<T>(endpoint: string, body: unknown, options?: RequestInit): Promise<T> {
+    const { headers, ...rest } = options ?? {};
     const response = await fetch(`${API_BASE_URL}${endpoint}`, {
       method: 'PUT',
-      headers: {
-        'Content-Type': 'application/json',
-        ...options?.headers,
-      },
+      headers: buildAuthHeaders(headers, true),
       body: JSON.stringify(body),
-      ...options,
+      ...rest,
     });
 
     if (!response.ok) {
-      throw new Error(`API error: ${response.status} ${response.statusText}`);
+      return handleResponseError(endpoint, response);
     }
 
     return response.json();
@@ -350,18 +454,25 @@ export const apiClient = {
 
 
   async delete(endpoint: string, options?: RequestInit): Promise<void> {
+    const { headers, ...rest } = options ?? {};
     const response = await fetch(`${API_BASE_URL}${endpoint}`, {
       method: 'DELETE',
-      headers: {
-        'Content-Type': 'application/json',
-        ...options?.headers,
-      },
-      ...options,
+      headers: buildAuthHeaders(headers, true),
+      ...rest,
     });
 
     if (!response.ok) {
-      throw new Error(`API error: ${response.status} ${response.statusText}`);
+      return handleResponseError(endpoint, response);
     }
+  },
+
+  // Authentication API
+  auth: {
+    register: (data: ApiRegisterRequest) =>
+      apiClient.post<ApiUser>('/auth/register', data),
+    login: (data: ApiLoginRequest) =>
+      apiClient.post<ApiTokenResponse>('/auth/login', data),
+    me: () => apiClient.get<ApiUser>('/auth/me'),
   },
 
   async checkHealth(): Promise<HealthCheckResponse> {

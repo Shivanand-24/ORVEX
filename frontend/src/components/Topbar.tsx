@@ -1,11 +1,21 @@
 import { useEffect, useState } from "react";
-import { Bell, ChevronDown, Search, ShieldCheck } from "lucide-react";
+import { Bell, Building2, ChevronDown, Search, ShieldCheck } from "lucide-react";
 import GlobalSearchModal from "./common/GlobalSearchModal";
 import NotificationPanel from "./common/NotificationPanel";
 import ProfileMenu from "./common/ProfileMenu";
+import { useAuth } from "../contexts/AuthContext";
 import { notificationService } from "../services/notificationService";
 
+function getUserInitials(fullName?: string | null): string {
+  const cleaned = (fullName ?? "").trim();
+  if (!cleaned) return "U";
+  const parts = cleaned.split(/\s+/);
+  if (parts.length === 1) return parts[0].slice(0, 1).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
+
 function Topbar() {
+  const { user, organizations, activeOrganization, setActiveOrganization } = useAuth();
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
   const [isProfileOpen, setIsProfileOpen] = useState(false);
@@ -43,6 +53,38 @@ function Topbar() {
 
       {/* Topbar Right Actions */}
       <div className="topbar-actions" style={{ position: "relative" }}>
+        {/* Workspace Selector */}
+        {organizations.length > 0 && (
+          <div
+            className="security-status"
+            title="Active workspace organization"
+            style={{ gap: 6, padding: "4px 8px" }}
+          >
+            <Building2 size={14} strokeWidth={2} />
+            <select
+              aria-label="Select active workspace"
+              value={activeOrganization?.id ?? ""}
+              onChange={(e) => setActiveOrganization(e.target.value)}
+              style={{
+                border: "none",
+                background: "transparent",
+                color: "inherit",
+                fontSize: 12.5,
+                fontWeight: 500,
+                cursor: "pointer",
+                outline: "none",
+                maxWidth: 160,
+              }}
+            >
+              {organizations.map((org) => (
+                <option key={org.id} value={org.id}>
+                  {org.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+
         {/* Security Indicator Pill */}
         <div
           className="security-status"
@@ -78,11 +120,11 @@ function Topbar() {
             setIsNotificationsOpen(false);
           }}
         >
-          <div className="profile-avatar">S</div>
+          <div className="profile-avatar">{getUserInitials(user?.full_name)}</div>
 
           <div className="profile-info">
-            <strong>Shivanand</strong>
-            <span>Administrator</span>
+            <strong>{user?.full_name || "User"}</strong>
+            <span>{activeOrganization?.name || "No workspace"}</span>
           </div>
 
           <ChevronDown size={14} strokeWidth={2} className="profile-chevron" />
