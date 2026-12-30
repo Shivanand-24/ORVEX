@@ -398,14 +398,37 @@ class AgentExecutionService:
                 execution_id=execution.id,
                 details={"agent_id": str(agent.id), "status": "running"},
             )
+            effective_key = idempotency_key or f"agent-exec:{execution.id}"
+            org_id = execution.organization_id
             job, created = await job_repository.enqueue(
                 db,
-                organization_id=execution.organization_id,
+                organization_id=org_id,
                 job_type="agent_execution",
                 resource_id=execution.id,
-                idempotency_key=idempotency_key or f"agent-exec:{execution.id}",
+                idempotency_key=effective_key,
                 payload={"agent_id": str(agent.id)},
             )
+            if not created:
+                winning_exec_id = job.resource_id
+                await db.rollback()
+                winning_job = await job_repository.find_by_idempotency_key(
+                    db,
+                    organization_id=org_id,
+                    job_type="agent_execution",
+                    idempotency_key=effective_key,
+                )
+                target_exec_id = winning_job.resource_id if winning_job is not None else winning_exec_id
+                winning_exec = await agent_execution_repository.get_by_id(db, target_exec_id)
+                if (
+                    winning_job is None
+                    or winning_exec is None
+                    or winning_exec.organization_id != org_id
+                ):
+                    raise NotFoundError(
+                        f"Existing agent execution for idempotency key could not be loaded."
+                    )
+                return self._to_response(winning_exec), winning_job, False
+
             await db.commit()
             await db.refresh(execution)
             await db.refresh(job)

@@ -475,14 +475,44 @@ class WorkflowService:
                 execution_id=execution.id,
                 details={"step_count": len(workflow.steps), "async": True},
             )
+            effective_key = idempotency_key or f"wf-exec:{execution.id}"
+            wf_org_id = workflow.organization_id
+            wf_id = workflow.id
             job, created = await job_repository.enqueue(
                 db,
-                organization_id=workflow.organization_id,
+                organization_id=wf_org_id,
                 job_type="workflow_execution",
                 resource_id=execution.id,
-                idempotency_key=idempotency_key or f"wf-exec:{execution.id}",
-                payload={"workflow_id": str(workflow.id)},
+                idempotency_key=effective_key,
+                payload={"workflow_id": str(wf_id)},
             )
+            if not created:
+                winning_exec_id = job.resource_id
+                await db.rollback()
+                winning_job = await job_repository.find_by_idempotency_key(
+                    db,
+                    organization_id=wf_org_id,
+                    job_type="workflow_execution",
+                    idempotency_key=effective_key,
+                )
+                target_exec_id = winning_job.resource_id if winning_job is not None else winning_exec_id
+                winning_exec = await workflow_repository.get_execution_by_id(db, target_exec_id)
+                winning_wf = (
+                    await workflow_repository.get_by_id(db, winning_exec.workflow_id, with_relations=False)
+                    if winning_exec is not None
+                    else None
+                )
+                if (
+                    winning_job is None
+                    or winning_exec is None
+                    or winning_wf is None
+                    or winning_wf.organization_id != wf_org_id
+                ):
+                    raise NotFoundError(
+                        "Existing workflow execution for idempotency key could not be loaded."
+                    )
+                return self._to_execution_response(winning_exec), winning_job, False
+
             await db.commit()
             refetched_exec = await workflow_repository.get_execution_by_id(db, execution.id)
             await db.refresh(job)

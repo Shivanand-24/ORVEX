@@ -457,3 +457,300 @@ async def test_async_workflow_enqueue_approval_and_bidirectional_cancel(
 
     job3 = await db_session.get(BackgroundJob, job3_id)
     assert job3 is not None and job3.status == "cancelled"
+
+
+@pytest.mark.anyio
+async def test_concurrent_race_losing_agent_execution_rolls_back_orphan(
+    db_session: AsyncSession,
+) -> None:
+    from app.schemas.agent_execution import AgentExecutionCreate
+    from app.services.agent_execution_service import agent_execution_service
+
+    org, user, _headers = await _setup_org_user(
+        db_session, slug="race-agent-org", email="race-agent@example.com"
+    )
+    agent = Agent(
+        organization_id=org.id,
+        created_by_user_id=user.id,
+        name="Race Agent",
+        description="Tests losing concurrent idempotency request",
+        domain="ops",
+        system_instructions="Be concise.",
+        status="Active",
+        require_approval=False,
+    )
+    db_session.add(agent)
+    await db_session.flush()
+
+    winning_exec = AgentExecution(
+        organization_id=org.id,
+        agent_id=agent.id,
+        triggered_by_user_id=user.id,
+        input_prompt="Winning prompt",
+        status="running",
+        require_approval=False,
+    )
+    db_session.add(winning_exec)
+    await db_session.flush()
+
+    idem_key = "race-agent-key-1"
+    winning_job, _ = await job_repository.enqueue(
+        db_session,
+        organization_id=org.id,
+        job_type="agent_execution",
+        resource_id=winning_exec.id,
+        idempotency_key=idem_key,
+    )
+    await db_session.commit()
+
+    org_id = org.id
+    agent_id = agent.id
+    user_id = user.id
+    winning_exec_id = winning_exec.id
+    winning_job_id = winning_job.id
+
+    # Simulate initial pre-check missing the row (None), then post-rollback re-fetch finding it
+    lookup_calls = 0
+
+    async def _fake_find(db, *, organization_id, job_type, idempotency_key):
+        nonlocal lookup_calls
+        lookup_calls += 1
+        if lookup_calls == 1:
+            return None
+        return await db.get(BackgroundJob, winning_job_id)
+
+    with (
+        patch(
+            "app.services.agent_execution_service.job_repository.find_by_idempotency_key",
+            side_effect=_fake_find,
+        ),
+        patch(
+            "app.services.agent_execution_service.job_repository.enqueue",
+            new_callable=AsyncMock,
+            return_value=(winning_job, False),
+        ),
+    ):
+        res_exec, res_job, created = await agent_execution_service.create_execution_and_enqueue(
+            db=db_session,
+            agent_id=agent_id,
+            schema=AgentExecutionCreate(
+                organization_id=org_id,
+                triggered_by_user_id=user_id,
+                input_prompt="Losing concurrent prompt",
+            ),
+            idempotency_key=idem_key,
+        )
+
+    assert created is False
+    assert res_exec.id == winning_exec_id
+    assert res_job is not None and res_job.id == winning_job_id
+
+    all_execs = (
+        await db_session.execute(
+            select(AgentExecution).where(AgentExecution.organization_id == org_id)
+        )
+    ).scalars().all()
+    assert len(all_execs) == 1
+    assert all_execs[0].id == winning_exec_id
+
+    # No duplicate audit events survived the rollback
+    all_audits = (
+        await db_session.execute(
+            select(AuditLog).where(
+                AuditLog.organization_id == org_id,
+                AuditLog.action.in_(["agent.execution.created", "agent.execution.started"]),
+            )
+        )
+    ).scalars().all()
+    assert all_audits == []
+
+
+@pytest.mark.anyio
+async def test_concurrent_race_losing_workflow_execution_rolls_back_orphan(
+    db_session: AsyncSession,
+) -> None:
+    from app.services.workflow_service import workflow_service
+
+    org, user, _headers = await _setup_org_user(
+        db_session, slug="race-wf-org", email="race-wf@example.com"
+    )
+    wf = Workflow(
+        organization_id=org.id,
+        created_by_user_id=user.id,
+        name="Race Workflow",
+        description="Tests losing concurrent idempotency request",
+        status="Active",
+        trigger_type="Manual",
+    )
+    db_session.add(wf)
+    await db_session.flush()
+
+    step = WorkflowStep(
+        id=uuid.uuid4(),
+        workflow_id=wf.id,
+        step_order=1,
+        type="Trigger",
+        title="Start",
+        description="",
+        config={"trigger": "Manual"},
+        next_step_ids=[],
+    )
+    winning_exec = WorkflowExecution(
+        workflow_id=wf.id,
+        triggered_by_user_id=user.id,
+        status="pending",
+        execution_log=[],
+    )
+    db_session.add_all([step, winning_exec])
+    await db_session.flush()
+
+    idem_key = "race-wf-key-1"
+    winning_job, _ = await job_repository.enqueue(
+        db_session,
+        organization_id=org.id,
+        job_type="workflow_execution",
+        resource_id=winning_exec.id,
+        idempotency_key=idem_key,
+    )
+    await db_session.commit()
+
+    org_id = org.id
+    wf_id = wf.id
+    user_id = user.id
+    winning_exec_id = winning_exec.id
+    winning_job_id = winning_job.id
+
+    lookup_calls = 0
+
+    async def _fake_find(db, *, organization_id, job_type, idempotency_key):
+        nonlocal lookup_calls
+        lookup_calls += 1
+        if lookup_calls == 1:
+            return None
+        return await db.get(BackgroundJob, winning_job_id)
+
+    with (
+        patch(
+            "app.services.workflow_service.job_repository.find_by_idempotency_key",
+            side_effect=_fake_find,
+        ),
+        patch(
+            "app.services.workflow_service.job_repository.enqueue",
+            new_callable=AsyncMock,
+            return_value=(winning_job, False),
+        ),
+    ):
+        res_exec, res_job, created = await workflow_service.execute_workflow_and_enqueue(
+            db=db_session,
+            workflow_id=wf_id,
+            triggered_by_user_id=user_id,
+            organization_id=org_id,
+            idempotency_key=idem_key,
+        )
+
+    assert created is False
+    assert res_exec.id == winning_exec_id
+    assert res_job.id == winning_job_id
+
+    all_execs = (
+        await db_session.execute(
+            select(WorkflowExecution).where(WorkflowExecution.workflow_id == wf_id)
+        )
+    ).scalars().all()
+    assert len(all_execs) == 1
+    assert all_execs[0].id == winning_exec_id
+
+    all_audits = (
+        await db_session.execute(
+            select(AuditLog).where(
+                AuditLog.organization_id == org_id,
+                AuditLog.action == "workflow.execution.started",
+            )
+        )
+    ).scalars().all()
+    assert all_audits == []
+
+
+@pytest.mark.anyio
+async def test_concurrent_race_losing_upload_rolls_back_and_cleans_only_losing_file(
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.setattr(settings, "DOCUMENT_STORAGE_DIR", str(tmp_path))
+
+    org, _user, _headers = await _setup_org_user(
+        db_session, slug="race-upload-org", email="race-upload@example.com"
+    )
+    source = KnowledgeSource(organization_id=org.id, name="Race Upload Docs")
+    db_session.add(source)
+    await db_session.flush()
+
+    idem_key = "race-upload-key-1"
+    winning_doc, winning_job, first_created = (
+        await document_ingestion_service.create_pending_upload_and_enqueue(
+            db=db_session,
+            source_id=source.id,
+            organization_id=org.id,
+            filename="winner.txt",
+            file_bytes=b"winning document contents",
+            idempotency_key=idem_key,
+        )
+    )
+    assert first_created is True
+
+    org_id = org.id
+    source_id = source.id
+    winning_doc_id = winning_doc.id
+    winning_job_id = winning_job.id
+    winning_file_path = Path(winning_doc.storage_path)
+    assert winning_file_path.is_file()
+
+    # Simulate initial pre-check missing the row (None), then post-rollback re-fetch finding it
+    lookup_calls = 0
+
+    async def _fake_find(db, *, organization_id, job_type, idempotency_key):
+        nonlocal lookup_calls
+        lookup_calls += 1
+        if lookup_calls == 1:
+            return None
+        return await db.get(BackgroundJob, winning_job_id)
+
+    with (
+        patch(
+            "app.services.document_ingestion_service.job_repository.find_by_idempotency_key",
+            side_effect=_fake_find,
+        ),
+        patch(
+            "app.services.document_ingestion_service.job_repository.enqueue",
+            new_callable=AsyncMock,
+            return_value=(winning_job, False),
+        ),
+    ):
+        res_doc, res_job, created = (
+            await document_ingestion_service.create_pending_upload_and_enqueue(
+                db=db_session,
+                source_id=source_id,
+                organization_id=org_id,
+                filename="loser.txt",
+                file_bytes=b"losing different document contents",
+                idempotency_key=idem_key,
+            )
+        )
+
+    assert created is False
+    assert res_doc.id == winning_doc_id
+    assert res_job.id == winning_job_id
+
+    # Only the winning document row survives
+    all_docs = (
+        await db_session.execute(
+            select(KnowledgeDocument).where(KnowledgeDocument.organization_id == org_id)
+        )
+    ).scalars().all()
+    assert len(all_docs) == 1
+    assert all_docs[0].id == winning_doc_id
+
+    # Losing file was deleted; winning file is preserved
+    remaining_files = [p for p in tmp_path.rglob("*") if p.is_file()]
+    assert remaining_files == [winning_file_path]

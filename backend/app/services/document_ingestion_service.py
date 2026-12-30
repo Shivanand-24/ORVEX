@@ -258,6 +258,29 @@ class DocumentIngestionService:
                 idempotency_key=effective_key,
                 payload={"source_id": str(resolved_source_id)},
             )
+            if not created:
+                winning_doc_id = job.resource_id
+                await db.rollback()
+                if wrote_new_file:
+                    self.delete_stored_file(str(stored_path))
+                winning_job = await job_repository.find_by_idempotency_key(
+                    db,
+                    organization_id=resolved_org_id,
+                    job_type="document_ingest",
+                    idempotency_key=effective_key,
+                )
+                target_doc_id = winning_job.resource_id if winning_job is not None else winning_doc_id
+                winning_doc = await knowledge_document_repository.get_by_id(db, target_doc_id)
+                if (
+                    winning_job is None
+                    or winning_doc is None
+                    or winning_doc.organization_id != resolved_org_id
+                ):
+                    raise NotFoundError(
+                        "Existing knowledge document for idempotency key could not be loaded."
+                    )
+                return winning_doc, winning_job, False
+
             await db.commit()
             await db.refresh(document)
             await db.refresh(job)
