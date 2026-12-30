@@ -8,13 +8,12 @@ from app.api.v1.router import api_router
 from app.core.config import settings
 from app.core.cors import setup_cors
 from app.core.errors import setup_exception_handlers
+from app.core.logging import configure_logging
+from app.core.middleware import RequestContextMiddleware
 from app.db.session import engine
 
-# Configure application logging
-logging.basicConfig(
-    level=getattr(logging, settings.LOG_LEVEL.upper(), logging.INFO),
-    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
-)
+# Configure centralized application logging
+configure_logging(level=settings.LOG_LEVEL, log_format=settings.effective_log_format)
 logger = logging.getLogger("orvex.backend")
 
 
@@ -43,6 +42,9 @@ def create_application() -> FastAPI:
 
     # Configure CORS middleware
     setup_cors(app, settings)
+
+    # Configure request-ID correlation and sanitized access logging (outermost)
+    app.add_middleware(RequestContextMiddleware)
 
     # Configure global exception handlers
     setup_exception_handlers(app)

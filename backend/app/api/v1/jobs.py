@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.authorization import require_org_member, require_org_roles
 from app.db.session import get_db_session
 from app.models.membership import OrganizationMembership
-from app.schemas.job import JobResponse
+from app.schemas.job import JobQueueSummaryResponse, JobResponse
 from app.services.job_service import job_service
 
 router = APIRouter()
@@ -38,6 +38,24 @@ async def list_jobs(
         job_type=job_type,
         skip=skip,
         limit=limit,
+    )
+
+
+@router.get(
+    "/summary",
+    response_model=JobQueueSummaryResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Get Background Job Queue Summary",
+    description="Read-only aggregate overview of background job activity for an organization (admin/analyst).",
+)
+async def get_job_queue_summary(
+    organization_id: UUID = Query(..., description="Tenant organization ID (required)"),
+    membership: OrganizationMembership = Depends(require_org_roles("admin", "analyst")),
+    db: AsyncSession = Depends(get_db_session),
+) -> JobQueueSummaryResponse:
+    return await job_service.get_queue_summary(
+        db,
+        organization_id=membership.organization_id,
     )
 
 

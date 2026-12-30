@@ -375,3 +375,203 @@ async def test_jobs_api_cancel_lifecycle_and_terminal_conflict(
         ).status_code
         == 404
     )
+
+
+@pytest.mark.anyio
+async def test_jobs_api_queue_summary_rbac_isolation_and_metrics(
+    client: TestClient,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from datetime import timedelta
+
+    monkeypatch.setattr(settings, "AUTH_SECRET_KEY", TEST_AUTH_SECRET)
+    monkeypatch.setattr(settings, "WORKER_STALE_JOB_MAX_AGE_SECONDS", 180)
+
+    org1 = Organization(name="Summary Org 1", slug="summary-org-1")
+    org2 = Organization(name="Summary Org 2", slug="summary-org-2")
+    db_session.add_all([org1, org2])
+    await db_session.flush()
+
+    _, admin_headers = await _make_user_headers(
+        db_session,
+        email="sum-admin@example.com",
+        full_name="Summary Admin",
+        organization_id=org1.id,
+        role="admin",
+    )
+    _, analyst_headers = await _make_user_headers(
+        db_session,
+        email="sum-analyst@example.com",
+        full_name="Summary Analyst",
+        organization_id=org1.id,
+        role="analyst",
+    )
+    _, member_headers = await _make_user_headers(
+        db_session,
+        email="sum-member@example.com",
+        full_name="Summary Member",
+        organization_id=org1.id,
+        role="member",
+    )
+    _, outsider_headers = await _make_user_headers(
+        db_session,
+        email="sum-outsider@example.com",
+        full_name="Summary Outsider",
+        organization_id=org2.id,
+        role="admin",
+    )
+    await db_session.commit()
+
+    # Unauthenticated -> 401
+    assert client.get(f"/api/v1/jobs/summary?organization_id={org1.id}").status_code == 401
+    # Regular member -> 403
+    assert (
+        client.get(
+            f"/api/v1/jobs/summary?organization_id={org1.id}",
+            headers=member_headers,
+        ).status_code
+        == 403
+    )
+    # Cross-tenant -> 403
+    assert (
+        client.get(
+            f"/api/v1/jobs/summary?organization_id={org1.id}",
+            headers=outsider_headers,
+        ).status_code
+        == 403
+    )
+
+    # Empty org -> all zeros, oldest_pending_age_seconds=None
+    empty_res = client.get(
+        f"/api/v1/jobs/summary?organization_id={org1.id}",
+        headers=admin_headers,
+    )
+    assert empty_res.status_code == 200
+    empty_body = empty_res.json()
+    assert empty_body["total"] == 0
+    assert empty_body["retry_eligible_count"] == 0
+    assert empty_body["oldest_pending_age_seconds"] is None
+    assert empty_body["oldest_running_age_seconds"] is None
+    assert empty_body["most_recent_activity_at"] is None
+    assert empty_body["stale_running_count"] == 0
+    assert empty_body["stale_threshold_seconds"] == 180
+    assert empty_body["counts_by_status"] == {
+        "cancelled": 0,
+        "completed": 0,
+        "failed": 0,
+        "pending": 0,
+        "running": 0,
+    }
+
+    now = datetime.now(timezone.utc)
+    stale_ts = now - timedelta(minutes=10)
+    fresh_ts = now - timedelta(seconds=20)
+    old_pending_ts = now - timedelta(seconds=120)
+
+    db_session.add_all(
+        [
+            BackgroundJob(
+                organization_id=org1.id,
+                job_type="document_ingest",
+                resource_id=uuid.uuid4(),
+                status="pending",
+                attempt_count=1,
+                max_attempts=3,
+                request_id="secret-req-id-1",
+                payload={"secret": "nope"},
+                created_at=old_pending_ts,
+                run_after=old_pending_ts,
+            ),
+            # Pending retry scheduled in the future (backoff) -> NOT yet retry-eligible
+            BackgroundJob(
+                organization_id=org1.id,
+                job_type="document_ingest",
+                resource_id=uuid.uuid4(),
+                status="pending",
+                attempt_count=1,
+                max_attempts=3,
+                created_at=now,
+                run_after=now + timedelta(minutes=5),
+                payload={},
+            ),
+            BackgroundJob(
+                organization_id=org1.id,
+                job_type="document_reindex",
+                resource_id=uuid.uuid4(),
+                status="running",
+                worker_id="dead-worker-internal",
+                locked_at=stale_ts,
+                heartbeat_at=stale_ts,
+                run_after=stale_ts,
+                payload={},
+            ),
+            BackgroundJob(
+                organization_id=org1.id,
+                job_type="agent_execution",
+                resource_id=uuid.uuid4(),
+                status="running",
+                worker_id="live-worker-internal",
+                locked_at=stale_ts,
+                heartbeat_at=fresh_ts,
+                run_after=stale_ts,
+                payload={},
+            ),
+            BackgroundJob(
+                organization_id=org1.id,
+                job_type="workflow_execution",
+                resource_id=uuid.uuid4(),
+                status="completed",
+                run_after=now,
+                completed_at=now,
+                payload={},
+            ),
+            # Org2 noise — must NOT leak into org1 summary
+            BackgroundJob(
+                organization_id=org2.id,
+                job_type="document_ingest",
+                resource_id=uuid.uuid4(),
+                status="failed",
+                run_after=now,
+                completed_at=now,
+                payload={},
+            ),
+        ]
+    )
+    await db_session.commit()
+
+    # Analyst allowed
+    res = client.get(
+        f"/api/v1/jobs/summary?organization_id={org1.id}",
+        headers=analyst_headers,
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["organization_id"] == str(org1.id)
+    assert body["total"] == 5
+    assert body["counts_by_status"] == {
+        "cancelled": 0,
+        "completed": 1,
+        "failed": 0,
+        "pending": 2,
+        "running": 2,
+    }
+    assert body["counts_by_type"] == {
+        "agent_execution": 1,
+        "document_ingest": 2,
+        "document_reindex": 1,
+        "workflow_execution": 1,
+    }
+    # Only the due retry job (run_after <= now) counts as retry_eligible
+    assert body["retry_eligible_count"] == 1
+    assert body["stale_running_count"] == 1
+    assert body["oldest_pending_age_seconds"] is not None
+    assert body["oldest_pending_age_seconds"] >= 110.0
+    assert body["oldest_running_age_seconds"] is not None
+    assert body["oldest_running_age_seconds"] >= 590.0
+    assert body["most_recent_activity_at"] is not None
+
+    # No internal fields exposed
+    raw_text = res.text
+    for forbidden in ("payload", "worker_id", "locked_at", "heartbeat_at", "idempotency_key", "request_id", "dead-worker-internal", "secret-req-id-1"):
+        assert forbidden not in raw_text

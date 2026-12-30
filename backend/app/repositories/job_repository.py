@@ -6,6 +6,8 @@ from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.logging import get_request_id
+from app.core.middleware import _SAFE_REQUEST_ID_RE
 from app.models.job import BackgroundJob
 
 VALID_JOB_TYPES = frozenset(
@@ -68,11 +70,19 @@ class JobRepository:
                 return existing, False
 
         now = datetime.now(timezone.utc)
+        raw_rid = get_request_id()
+        safe_request_id: str | None = None
+        if isinstance(raw_rid, str):
+            cleaned_rid = raw_rid.strip()
+            if _SAFE_REQUEST_ID_RE.fullmatch(cleaned_rid):
+                safe_request_id = cleaned_rid
+
         job = BackgroundJob(
             organization_id=organization_id,
             job_type=job_type,
             resource_id=resource_id,
             idempotency_key=cleaned_key,
+            request_id=safe_request_id,
             status="pending",
             priority=priority,
             attempt_count=0,
@@ -429,6 +439,134 @@ class JobRepository:
             if new_status is not None:
                 recovered.append((candidate.id, new_status))
         return recovered
+
+    async def get_queue_summary(
+        self,
+        db: AsyncSession,
+        *,
+        organization_id: UUID,
+        stale_max_age_seconds: int = 180,
+        now: datetime | None = None,
+    ) -> dict[str, Any]:
+        """Compute tenant-scoped aggregate queue health metrics without loading job payloads."""
+        if stale_max_age_seconds <= 0:
+            raise ValueError("stale_max_age_seconds must be > 0.")
+
+        ts = now or datetime.now(timezone.utc)
+        cutoff = ts - timedelta(seconds=stale_max_age_seconds)
+
+        status_rows = (
+            await db.execute(
+                select(BackgroundJob.status, func.count())
+                .where(BackgroundJob.organization_id == organization_id)
+                .group_by(BackgroundJob.status)
+            )
+        ).all()
+        counts_by_status = {s: 0 for s in sorted(VALID_JOB_STATUSES)}
+        for status_val, cnt in status_rows:
+            counts_by_status[str(status_val)] = int(cnt)
+
+        type_rows = (
+            await db.execute(
+                select(BackgroundJob.job_type, func.count())
+                .where(BackgroundJob.organization_id == organization_id)
+                .group_by(BackgroundJob.job_type)
+            )
+        ).all()
+        counts_by_type = {t: 0 for t in sorted(VALID_JOB_TYPES)}
+        for type_val, cnt in type_rows:
+            counts_by_type[str(type_val)] = int(cnt)
+
+        oldest_pending = (
+            await db.execute(
+                select(func.min(BackgroundJob.created_at)).where(
+                    BackgroundJob.organization_id == organization_id,
+                    BackgroundJob.status == "pending",
+                )
+            )
+        ).scalar_one_or_none()
+        oldest_pending_age_seconds: float | None = None
+        if oldest_pending is not None:
+            if oldest_pending.tzinfo is None:
+                oldest_pending = oldest_pending.replace(tzinfo=timezone.utc)
+            oldest_pending_age_seconds = round(
+                max(0.0, (ts - oldest_pending).total_seconds()), 2
+            )
+
+        retry_eligible_count = int(
+            (
+                await db.execute(
+                    select(func.count())
+                    .select_from(BackgroundJob)
+                    .where(
+                        BackgroundJob.organization_id == organization_id,
+                        BackgroundJob.status == "pending",
+                        BackgroundJob.attempt_count > 0,
+                        BackgroundJob.attempt_count < BackgroundJob.max_attempts,
+                        BackgroundJob.run_after <= ts,
+                    )
+                )
+            ).scalar_one()
+        )
+
+        oldest_running = (
+            await db.execute(
+                select(func.min(func.coalesce(BackgroundJob.locked_at, BackgroundJob.updated_at))).where(
+                    BackgroundJob.organization_id == organization_id,
+                    BackgroundJob.status == "running",
+                )
+            )
+        ).scalar_one_or_none()
+        oldest_running_age_seconds: float | None = None
+        if oldest_running is not None:
+            if oldest_running.tzinfo is None:
+                oldest_running = oldest_running.replace(tzinfo=timezone.utc)
+            oldest_running_age_seconds = round(
+                max(0.0, (ts - oldest_running).total_seconds()), 2
+            )
+
+        most_recent_activity_at = (
+            await db.execute(
+                select(func.max(BackgroundJob.updated_at)).where(
+                    BackgroundJob.organization_id == organization_id,
+                )
+            )
+        ).scalar_one_or_none()
+        if most_recent_activity_at is not None and most_recent_activity_at.tzinfo is None:
+            most_recent_activity_at = most_recent_activity_at.replace(tzinfo=timezone.utc)
+
+        last_alive = func.coalesce(
+            BackgroundJob.heartbeat_at,
+            BackgroundJob.locked_at,
+            BackgroundJob.updated_at,
+        )
+        stale_running_count = int(
+            (
+                await db.execute(
+                    select(func.count())
+                    .select_from(BackgroundJob)
+                    .where(
+                        BackgroundJob.organization_id == organization_id,
+                        BackgroundJob.status == "running",
+                        last_alive < cutoff,
+                    )
+                )
+            ).scalar_one()
+        )
+
+        total = sum(counts_by_status.values())
+        return {
+            "organization_id": organization_id,
+            "total": total,
+            "counts_by_status": counts_by_status,
+            "counts_by_type": counts_by_type,
+            "retry_eligible_count": retry_eligible_count,
+            "oldest_pending_age_seconds": oldest_pending_age_seconds,
+            "oldest_running_age_seconds": oldest_running_age_seconds,
+            "most_recent_activity_at": most_recent_activity_at,
+            "stale_running_count": stale_running_count,
+            "stale_threshold_seconds": int(stale_max_age_seconds),
+        }
 
 
 job_repository = JobRepository()

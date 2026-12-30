@@ -31,6 +31,7 @@ class JobContext:
     max_attempts: int
     payload: dict[str, Any]
     session_factory: async_sessionmaker[AsyncSession]
+    request_id: str | None = None
     cancel_event: asyncio.Event = field(default_factory=asyncio.Event)
     llm_gateway: LLMGateway | None = None
     embedding_gateway: EmbeddingGateway | None = None

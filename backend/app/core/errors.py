@@ -2,7 +2,16 @@ import logging
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
+from app.core.logging import get_request_id
+
 logger = logging.getLogger(__name__)
+
+
+def _request_id_headers(request: Request) -> dict[str, str]:
+    rid = getattr(request.state, "request_id", None) or get_request_id()
+    if rid:
+        return {"X-Request-ID": str(rid)}
+    return {}
 
 
 class AppException(Exception):
@@ -64,6 +73,7 @@ def setup_exception_handlers(app: FastAPI) -> None:
         return JSONResponse(
             status_code=exc.status_code,
             content={"detail": exc.detail},
+            headers=_request_id_headers(request),
         )
 
     @app.exception_handler(Exception)
@@ -81,4 +91,5 @@ def setup_exception_handlers(app: FastAPI) -> None:
                 "status": "error",
                 "message": "An internal server error occurred.",
             },
+            headers=_request_id_headers(request),
         )

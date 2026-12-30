@@ -1,17 +1,14 @@
 import asyncio
-import logging
 
 from app.core.config import settings
+from app.core.logging import configure_logging
 from app.db.session import AsyncSessionLocal, engine
 from app.worker.config import WorkerConfig
 from app.worker.runtime import BackgroundWorker
 
 
 async def _main() -> None:
-    logging.basicConfig(
-        level=getattr(logging, (settings.LOG_LEVEL or "INFO").upper(), logging.INFO),
-        format="%(asctime)s %(levelname)s [%(name)s] %(message)s",
-    )
+    configure_logging(level=settings.LOG_LEVEL, log_format=settings.effective_log_format)
     worker = BackgroundWorker(
         session_factory=AsyncSessionLocal,
         config=WorkerConfig.from_settings(),

@@ -33,3 +33,21 @@ class JobAcceptedResponse(BaseModel):
 
     job: JobResponse
     duplicate: bool = False
+
+
+class JobQueueSummaryResponse(BaseModel):
+    """Read-only, tenant-scoped overview of background job queue health.
+
+    Never exposes internal worker IDs, payloads, tokens, or request IDs.
+    """
+
+    organization_id: UUID
+    total: int
+    counts_by_status: dict[str, int]
+    counts_by_type: dict[str, int]
+    retry_eligible_count: int
+    oldest_pending_age_seconds: float | None = None
+    oldest_running_age_seconds: float | None = None
+    most_recent_activity_at: datetime | None = None
+    stale_running_count: int
+    stale_threshold_seconds: int

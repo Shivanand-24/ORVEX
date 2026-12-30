@@ -62,6 +62,27 @@ class Settings(BaseSettings):
     API_V1_PREFIX: str = "/api/v1"
     CORS_ORIGINS: Union[List[str], str] = ["http://localhost:5173"]
     LOG_LEVEL: str = "INFO"
+    LOG_FORMAT: Union[str, None] = None
+
+    @field_validator("LOG_FORMAT")
+    @classmethod
+    def validate_log_format(cls, v: Union[str, None]) -> Union[str, None]:
+        if v is None:
+            return None
+        cleaned = v.strip().lower()
+        if not cleaned:
+            return None
+        if cleaned not in ("json", "text"):
+            raise ValueError("LOG_FORMAT must be either 'json' or 'text'.")
+        return cleaned
+
+    @property
+    def effective_log_format(self) -> str:
+        """Default to 'json' in production and 'text' in non-production environments."""
+        if self.LOG_FORMAT is not None:
+            return self.LOG_FORMAT
+        env = (self.APP_ENV or "development").strip().lower()
+        return "json" if env in ("production", "prod") else "text"
 
     # Database Configuration (PostgreSQL 16)
     DATABASE_URL: str = "postgresql+asyncpg://orvex_user:orvex_dev_secret@localhost:5432/orvex_db"

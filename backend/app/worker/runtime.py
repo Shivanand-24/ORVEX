@@ -9,6 +9,8 @@ from uuid import UUID
 from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.core.logging import bind_log_context
+from app.core.middleware import _SAFE_REQUEST_ID_RE
 from app.embeddings import EmbeddingGateway
 from app.llm import LLMGateway
 from app.models.job import BackgroundJob
@@ -172,6 +174,7 @@ class BackgroundWorker:
                 max_attempts=int(job.max_attempts),
                 payload=dict(job.payload or {}),
                 session_factory=self._session_factory,
+                request_id=job.request_id,
                 llm_gateway=self._llm_gateway,
                 embedding_gateway=self._embedding_gateway,
             )
@@ -242,6 +245,23 @@ class BackgroundWorker:
             return result.rowcount == 1
 
     async def _execute_snapshot(self, ctx: JobContext) -> None:
+        raw_rid = ctx.request_id
+        safe_rid: str | None = None
+        if isinstance(raw_rid, str):
+            cleaned_rid = raw_rid.strip()
+            if _SAFE_REQUEST_ID_RE.fullmatch(cleaned_rid):
+                safe_rid = cleaned_rid
+
+        with bind_log_context(
+            request_id=safe_rid,
+            organization_id=ctx.organization_id,
+            job_id=ctx.job_id,
+            worker_id=self.worker_id,
+            job_type=ctx.job_type,
+        ):
+            await self._execute_snapshot_in_context(ctx)
+
+    async def _execute_snapshot_in_context(self, ctx: JobContext) -> None:
         handler = self.registry.get(ctx.job_type)
         if handler is None:
             safe_err = f"Unknown job_type '{ctx.job_type}'."

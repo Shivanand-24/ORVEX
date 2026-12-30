@@ -4,6 +4,7 @@ from uuid import UUID
 from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.core.errors import BadRequestError, ConflictError, NotFoundError
 from app.models.audit import AuditLog
 from app.models.workflow import WorkflowExecution
@@ -14,7 +15,7 @@ from app.repositories.job_repository import (
     job_repository,
 )
 from app.repositories.workflow_repository import workflow_repository
-from app.schemas.job import JobResponse
+from app.schemas.job import JobQueueSummaryResponse, JobResponse
 
 
 def normalize_idempotency_key(raw: str | None) -> str | None:
@@ -85,6 +86,19 @@ class JobService:
             limit=limit,
         )
         return [JobResponse.model_validate(j) for j in jobs]
+
+    async def get_queue_summary(
+        self,
+        db: AsyncSession,
+        *,
+        organization_id: UUID,
+    ) -> JobQueueSummaryResponse:
+        summary = await job_repository.get_queue_summary(
+            db,
+            organization_id=organization_id,
+            stale_max_age_seconds=int(settings.WORKER_STALE_JOB_MAX_AGE_SECONDS),
+        )
+        return JobQueueSummaryResponse(**summary)
 
     async def _propagate_domain_cancellation(
         self,
