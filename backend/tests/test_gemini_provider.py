@@ -24,6 +24,7 @@ DEFAULT_GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/open
 @pytest.mark.anyio
 async def test_gemini_provider_resolution():
     custom_settings = Settings(
+        _env_file=None,
         LLM_PROVIDER="gemini",
         GEMINI_API_KEY="sk-gemini-test-secret",
     )
@@ -36,6 +37,7 @@ async def test_gemini_provider_resolution():
 @pytest.mark.anyio
 async def test_gemini_provider_resolution_custom_model():
     custom_settings = Settings(
+        _env_file=None,
         LLM_PROVIDER="gemini",
         LLM_MODEL="gemini-2.0-flash",
         GEMINI_API_KEY="sk-gemini-test-secret",
@@ -49,6 +51,7 @@ async def test_gemini_provider_resolution_custom_model():
 @pytest.mark.anyio
 async def test_gemini_provider_resolution_google_alias():
     custom_settings = Settings(
+        _env_file=None,
         LLM_PROVIDER="google",
         GEMINI_API_KEY="sk-gemini-alias-key",
     )
@@ -58,14 +61,20 @@ async def test_gemini_provider_resolution_google_alias():
 
 
 @pytest.mark.anyio
-async def test_gemini_provider_resolution_does_not_fallback_to_llm_api_key():
+async def test_gemini_provider_resolution_does_not_fallback_to_llm_api_key(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     custom_settings = Settings(
+        _env_file=None,
         LLM_PROVIDER="gemini",
         LLM_API_KEY="sk-generic-fallback-key",
     )
     gateway = LLMGateway(settings=custom_settings)
     assert isinstance(gateway._provider, GeminiLLMProvider)
-    assert gateway._provider.api_key is None
+    # Use a boolean flag so pytest assertion output can never display an API key value.
+    resolved_key_present = gateway._provider.api_key is not None
+    assert not resolved_key_present, "Gemini provider unexpectedly resolved an API key."
     with pytest.raises(ConfigurationError, match="missing credentials"):
         await gateway.generate(LLMRequest(messages=[LLMMessage(role="user", content="Hi")]))
 

@@ -103,7 +103,7 @@ async def test_create_agent_with_initial_tools_and_knowledge_sources(client: Tes
         "status": "Active",
         "system_instructions": "Check all IAM roles.",
         "require_approval": True,
-        "tools": ["Access Control Analyzer", "Compliance Check"],
+        "tools": ["knowledge_search", "list_knowledge_sources"],
         "knowledge_source_ids": [ks1_id],
     }
     res = client.post("/api/v1/agents", json=payload)
@@ -111,7 +111,7 @@ async def test_create_agent_with_initial_tools_and_knowledge_sources(client: Tes
     data = res.json()
     assert data["name"] == "Compliance Auditor"
     assert data["require_approval"] is True
-    assert sorted(data["tools"]) == ["Access Control Analyzer", "Compliance Check"]
+    assert sorted(data["tools"]) == ["knowledge_search", "list_knowledge_sources"]
     assert data["knowledge_source_ids"] == [ks1_id]
     assert data["owner"] == "Agent Tester"
 
@@ -389,36 +389,36 @@ async def test_tool_management_lifecycle(client: TestClient, setup_tenants):
     # Attach tool 1
     res_tool1 = client.post(
         f"/api/v1/agents/{agent_id}/tools?organization_id={org1_id}",
-        json={"tool_name": "SQL Query Tool"},
+        json={"tool_name": "knowledge_search"},
     )
     assert res_tool1.status_code == 201
-    assert res_tool1.json()["tool_name"] == "SQL Query Tool"
+    assert res_tool1.json()["tool_name"] == "knowledge_search"
 
     # Attach tool 2
     res_tool2 = client.post(
         f"/api/v1/agents/{agent_id}/tools?organization_id={org1_id}",
-        json={"tool_name": "Chart Generator"},
+        json={"tool_name": "list_knowledge_sources"},
     )
     assert res_tool2.status_code == 201
 
     # Attach duplicate tool (idempotent)
     res_dup = client.post(
         f"/api/v1/agents/{agent_id}/tools?organization_id={org1_id}",
-        json={"tool_name": "SQL Query Tool"},
+        json={"tool_name": "knowledge_search"},
     )
     assert res_dup.status_code == 201
 
     # List tools
     tools_list = client.get(f"/api/v1/agents/{agent_id}/tools?organization_id={org1_id}").json()
-    assert sorted(tools_list) == ["Chart Generator", "SQL Query Tool"]
+    assert sorted(tools_list) == ["knowledge_search", "list_knowledge_sources"]
 
     # Detach tool
-    del_tool = client.delete(f"/api/v1/agents/{agent_id}/tools/SQL%20Query%20Tool?organization_id={org1_id}")
+    del_tool = client.delete(f"/api/v1/agents/{agent_id}/tools/knowledge_search?organization_id={org1_id}")
     assert del_tool.status_code == 204
 
     # List after detachment
     tools_after = client.get(f"/api/v1/agents/{agent_id}/tools?organization_id={org1_id}").json()
-    assert tools_after == ["Chart Generator"]
+    assert tools_after == ["list_knowledge_sources"]
 
     # Detach unattached tool returns 404
     bad_detach = client.delete(f"/api/v1/agents/{agent_id}/tools/NonexistentTool?organization_id={org1_id}")
@@ -503,7 +503,7 @@ async def test_agent_deletion_cascades_tools_and_knowledge_mappings(client: Test
         "description": "Will be deleted",
         "domain": "Security",
         "system_instructions": "N/A",
-        "tools": ["Vulnerability Audit"],
+        "tools": ["knowledge_search"],
         "knowledge_source_ids": [ks1_id],
     })
     agent_id = agent_res.json()["id"]
@@ -578,14 +578,14 @@ async def test_cross_org_tool_and_knowledge_detach_isolation(client: TestClient,
         "description": "Detach isolation check",
         "domain": "Operations",
         "system_instructions": "Prompt",
-        "tools": ["System Health Check"],
+        "tools": ["knowledge_search"],
         "knowledge_source_ids": [ks1_id],
     })
     agent_id = agent_res.json()["id"]
 
     # Cross-org detach tool returns 404
     assert client.delete(
-        f"/api/v1/agents/{agent_id}/tools/System%20Health%20Check?organization_id={org2_id}"
+        f"/api/v1/agents/{agent_id}/tools/knowledge_search?organization_id={org2_id}"
     ).status_code == 404
 
     # Cross-org detach knowledge source returns 404

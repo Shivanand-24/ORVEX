@@ -198,16 +198,17 @@ async def test_trigger_execution_autonomous_agent(client: TestClient, setup_data
     assert data["agent_id"] == agent_id
     assert data["organization_id"] == org_id
     assert data["triggered_by_user_id"] != user_id
-    assert data["status"] == "running"
+    assert data["status"] == "completed"
     assert data["require_approval"] is False
     assert data["approved_by_user_id"] is None
     assert data["source"] == "direct_api"
     assert data["input_prompt"] == "Analyze Q3 financial report."
-    assert data["output_result"] is None
-    assert data["tokens_used"] == 0
-    assert data["latency_ms"] == 0
+    assert data["output_result"] is not None
+    assert len(data["output_result"]) > 0
+    assert data["tokens_used"] > 0
+    assert data["latency_ms"] >= 0
     assert data["started_at"] is not None
-    assert data["completed_at"] is None
+    assert data["completed_at"] is not None
 
 
 @pytest.mark.anyio
@@ -348,8 +349,8 @@ async def test_list_executions_by_agent_and_filtering(client: TestClient, setup_
     runs = list_res.json()
     assert len(runs) == 2
 
-    # Filter agent 1 runs by status
-    filter_res = client.get(f"/api/v1/agents/{agent1_id}/executions?organization_id={org_id}&status=running")
+    # Filter agent 1 runs by status (autonomous executions complete synchronously)
+    filter_res = client.get(f"/api/v1/agents/{agent1_id}/executions?organization_id={org_id}&status=completed")
     assert filter_res.status_code == 200
     assert len(filter_res.json()) == 2
 
@@ -405,7 +406,9 @@ async def test_approve_execution_success(client: TestClient, setup_data):
     )
     assert approve_res.status_code == 200
     data = approve_res.json()
-    assert data["status"] == "running"
+    assert data["status"] == "completed"
+    assert data["output_result"] is not None
+    assert data["completed_at"] is not None
     assert data["approved_by_user_id"] != admin_id
 
 
@@ -420,9 +423,9 @@ async def test_approve_execution_not_waiting_raises_400(client: TestClient, setu
         json={"organization_id": org_id, "input_prompt": "Direct run."},
     )
     exec_id = create_res.json()["id"]
-    assert create_res.json()["status"] == "running"
+    assert create_res.json()["status"] == "completed"
 
-    # Attempt to approve an already running execution
+    # Attempt to approve an already completed execution
     approve_res = client.post(
         f"/api/v1/executions/{exec_id}/approve?organization_id={org_id}",
         json={"user_id": admin_id},
@@ -505,19 +508,26 @@ async def test_cancel_execution_from_waiting_for_approval(client: TestClient, se
 
 
 @pytest.mark.anyio
-async def test_cancel_execution_from_running(client: TestClient, setup_data):
-    agent_id = setup_data["agent1_id"]
-    org_id = setup_data["org1_id"]
+async def test_cancel_execution_from_running(client: TestClient, setup_data, db_session: AsyncSession):
+    agent_id = uuid.UUID(setup_data["agent1_id"])
+    org_id = uuid.UUID(setup_data["org1_id"])
+    user_id = uuid.UUID(setup_data["user1_id"])
 
-    create_res = client.post(
-        f"/api/v1/agents/{agent_id}/executions",
-        json={"organization_id": org_id, "input_prompt": "Analyze dataset."},
+    running_exec = AgentExecution(
+        organization_id=org_id,
+        agent_id=agent_id,
+        triggered_by_user_id=user_id,
+        source="direct_api",
+        input_prompt="Analyze dataset.",
+        status="running",
+        require_approval=False,
     )
-    exec_id = create_res.json()["id"]
-    assert create_res.json()["status"] == "running"
+    db_session.add(running_exec)
+    await db_session.commit()
+    await db_session.refresh(running_exec)
 
     cancel_res = client.post(
-        f"/api/v1/executions/{exec_id}/cancel?organization_id={org_id}",
+        f"/api/v1/executions/{running_exec.id}/cancel?organization_id={org_id}",
         json={"reason": "User abort"},
     )
     assert cancel_res.status_code == 200
@@ -526,7 +536,7 @@ async def test_cancel_execution_from_running(client: TestClient, setup_data):
 
 @pytest.mark.anyio
 async def test_cancel_execution_already_cancelled_raises_400(client: TestClient, setup_data):
-    agent_id = setup_data["agent1_id"]
+    agent_id = setup_data["agent2_id"]  # require_approval=True stays cancellable
     org_id = setup_data["org1_id"]
 
     create_res = client.post(
@@ -536,7 +546,8 @@ async def test_cancel_execution_already_cancelled_raises_400(client: TestClient,
     exec_id = create_res.json()["id"]
 
     # First cancel
-    client.post(f"/api/v1/executions/{exec_id}/cancel?organization_id={org_id}", json={})
+    cancel_res1 = client.post(f"/api/v1/executions/{exec_id}/cancel?organization_id={org_id}", json={})
+    assert cancel_res1.status_code == 200
 
     # Second cancel -> 400
     cancel_res2 = client.post(f"/api/v1/executions/{exec_id}/cancel?organization_id={org_id}", json={})
@@ -549,14 +560,23 @@ async def test_cancel_execution_already_cancelled_raises_400(client: TestClient,
 
 @pytest.mark.anyio
 async def test_service_complete_execution(client: TestClient, setup_data, db_session: AsyncSession):
-    agent_id = setup_data["agent1_id"]
-    org_id = setup_data["org1_id"]
+    agent_id = uuid.UUID(setup_data["agent1_id"])
+    org_id = uuid.UUID(setup_data["org1_id"])
+    user_id = uuid.UUID(setup_data["user1_id"])
 
-    create_res = client.post(
-        f"/api/v1/agents/{agent_id}/executions",
-        json={"organization_id": org_id, "input_prompt": "Generate summary."},
+    running_exec = AgentExecution(
+        organization_id=org_id,
+        agent_id=agent_id,
+        triggered_by_user_id=user_id,
+        source="direct_api",
+        input_prompt="Generate summary.",
+        status="running",
+        require_approval=False,
     )
-    exec_id = uuid.UUID(create_res.json()["id"])
+    db_session.add(running_exec)
+    await db_session.commit()
+    await db_session.refresh(running_exec)
+    exec_id = running_exec.id
 
     # Simulate runtime completion via service interface
     completed_exec = await agent_execution_service.complete_execution(
@@ -575,14 +595,23 @@ async def test_service_complete_execution(client: TestClient, setup_data, db_ses
 
 @pytest.mark.anyio
 async def test_service_fail_execution(client: TestClient, setup_data, db_session: AsyncSession):
-    agent_id = setup_data["agent1_id"]
-    org_id = setup_data["org1_id"]
+    agent_id = uuid.UUID(setup_data["agent1_id"])
+    org_id = uuid.UUID(setup_data["org1_id"])
+    user_id = uuid.UUID(setup_data["user1_id"])
 
-    create_res = client.post(
-        f"/api/v1/agents/{agent_id}/executions",
-        json={"organization_id": org_id, "input_prompt": "Fetch external report."},
+    running_exec = AgentExecution(
+        organization_id=org_id,
+        agent_id=agent_id,
+        triggered_by_user_id=user_id,
+        source="direct_api",
+        input_prompt="Fetch external report.",
+        status="running",
+        require_approval=False,
     )
-    exec_id = uuid.UUID(create_res.json()["id"])
+    db_session.add(running_exec)
+    await db_session.commit()
+    await db_session.refresh(running_exec)
+    exec_id = running_exec.id
 
     # Simulate runtime failure
     failed_exec = await agent_execution_service.fail_execution(
@@ -616,20 +645,13 @@ async def test_audit_logs_emitted_during_lifecycle(client: TestClient, setup_dat
     )
     exec_id = uuid.UUID(create_res.json()["id"])
 
-    # 2. Approve -> emits agent.execution.approved & agent.execution.started
-    client.post(
+    # 2. Approve -> emits agent.execution.approved, agent.execution.started, and completes synchronously
+    approve_res = client.post(
         f"/api/v1/executions/{exec_id}/approve?organization_id={org_id}",
         json={"user_id": admin_id},
     )
-
-    # 3. Complete -> emits agent.execution.completed
-    await agent_execution_service.complete_execution(
-        db=db_session,
-        execution_id=exec_id,
-        output_result="Output data",
-        tokens_used=100,
-        latency_ms=250,
-    )
+    assert approve_res.status_code == 200
+    assert approve_res.json()["status"] == "completed"
 
     # Query audit logs for this execution
     result = await db_session.execute(

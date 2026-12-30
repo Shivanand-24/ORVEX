@@ -3,6 +3,7 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import BadRequestError, NotFoundError
+from app.execution.tool_registry import default_tool_registry
 from app.models.agent import Agent
 from app.repositories.agent_repository import agent_repository
 from app.repositories.knowledge_source_repository import knowledge_source_repository
@@ -59,6 +60,12 @@ class AgentService:
             raise BadRequestError("Authenticated user context is required to create an agent.")
         user_id = actor_user_id
 
+        # Validate initial tool names against the central allowlist registry before creating agent
+        validated_tools: list[str] = []
+        if schema.tools:
+            for tool_name in schema.tools:
+                validated_tools.append(default_tool_registry.validate_tool_name(tool_name))
+
         # Validate initial knowledge sources belong to the same organization
         if schema.knowledge_source_ids:
             for ks_id in schema.knowledge_source_ids:
@@ -79,9 +86,9 @@ class AgentService:
             require_approval=schema.require_approval,
         )
 
-        # Attach initial tools
-        if schema.tools:
-            for tool_name in schema.tools:
+        # Attach validated initial tools
+        if validated_tools:
+            for tool_name in validated_tools:
                 await agent_repository.add_tool(db, agent.id, tool_name)
 
         # Attach initial knowledge sources
@@ -303,11 +310,7 @@ class AgentService:
         if organization_id is not None and agent.organization_id != organization_id:
             raise NotFoundError(f"Agent with ID '{agent_id}' not found.")
 
-        cleaned = tool_name.strip()
-        if not cleaned:
-            raise BadRequestError("Tool name cannot be empty or whitespace.")
-        if len(cleaned) > 100:
-            raise BadRequestError(f"Tool name '{cleaned}' exceeds maximum length of 100 characters.")
+        cleaned = default_tool_registry.validate_tool_name(tool_name)
 
         tool = await agent_repository.add_tool(db, agent_id, cleaned)
         await db.commit()

@@ -1,0 +1,1024 @@
+/* =========================================================
+   ORVEX — OBSIDIAN ROBOTICS PUBLIC LANDING PAGE
+   ========================================================= */
+
+.pub-page {
+  min-height: 100vh;
+  background: var(--orvex-bg);
+  color: var(--orvex-text);
+  font-family: var(--orvex-font-body);
+  overflow-x: clip;
+}
+
+.pub-container {
+  width: 100%;
+  max-width: 1320px;
+  margin: 0 auto;
+  padding: 0 32px;
+}
+
+/* Navbar */
+.pub-nav {
+  position: sticky;
+  top: 0;
+  z-index: 50;
+  background: var(--orvex-surface-glass);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border-bottom: 1px solid var(--orvex-border);
+}
+
+.pub-nav-inner {
+  height: 74px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+}
+
+.pub-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  text-decoration: none;
+  flex-shrink: 0;
+}
+
+.pub-brand-text {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.1;
+}
+
+.pub-brand-text strong {
+  font-family: var(--orvex-font-display);
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  color: var(--orvex-text);
+}
+
+.pub-brand-text span {
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--orvex-titanium);
+}
+
+.pub-nav-links {
+  display: flex;
+  align-items: center;
+  gap: 32px;
+}
+
+.pub-nav-link {
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--orvex-text-secondary);
+  transition: color 0.16s ease;
+}
+
+.pub-nav-link:hover {
+  color: var(--orvex-brand);
+}
+
+.pub-nav-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.pub-nav-login {
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0.03em;
+  color: var(--orvex-text-secondary);
+  padding: 7px 12px;
+  border-radius: 7px;
+  transition: color 0.16s ease, background 0.16s ease;
+}
+
+.pub-nav-login:hover {
+  color: var(--orvex-text);
+  background: var(--orvex-surface-subtle);
+}
+
+.pub-mobile-toggle {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  border: 1px solid var(--orvex-border);
+  border-radius: 8px;
+  background: var(--orvex-surface);
+  color: var(--orvex-text);
+}
+
+.pub-mobile-menu {
+  overflow: hidden;
+  border-top: 1px solid var(--orvex-border);
+  background: var(--orvex-surface);
+}
+
+.pub-mobile-menu-inner {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 16px;
+  padding-bottom: 22px;
+}
+
+.pub-mobile-link {
+  font-size: 14px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--orvex-text-secondary);
+  padding: 8px 4px;
+}
+
+.pub-mobile-divider {
+  height: 1px;
+  background: var(--orvex-border);
+  margin: 4px 0;
+}
+
+.pub-mobile-theme-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 13px;
+  color: var(--orvex-text-muted);
+  padding: 4px 0;
+}
+
+.pub-mobile-auth-btns {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+/* Buttons — Luxury Machined Finish */
+.pub-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  padding: 14px 26px;
+  border-radius: 6px;
+  font-family: var(--orvex-font-display);
+  font-size: 13.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  border: 1px solid transparent;
+  text-decoration: none;
+  transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease, background 0.18s ease;
+}
+
+.pub-btn-sm {
+  padding: 9px 16px;
+  font-size: 12px;
+  border-radius: 6px;
+}
+
+.pub-btn-primary {
+  background: var(--orvex-gradient-brand);
+  color: #101112;
+  box-shadow: 0 10px 28px rgba(196, 154, 98, 0.24);
+}
+
+.pub-btn-primary:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 14px 36px rgba(196, 154, 98, 0.36);
+}
+
+.pub-btn-secondary {
+  background: transparent;
+  color: var(--orvex-text);
+  border-color: var(--orvex-border-strong);
+}
+
+.pub-btn-secondary:hover {
+  transform: translateY(-2px);
+  border-color: var(--orvex-gold);
+  background: var(--orvex-brand-subtle);
+}
+
+/* Hero Section — Dramatic Full-Bleed Reference Composition */
+.pub-hero {
+  position: relative;
+  min-height: calc(100vh - 74px);
+  display: flex;
+  align-items: center;
+  padding: 40px 0 32px;
+  overflow: hidden;
+}
+
+.pub-hero-bg {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image:
+    radial-gradient(50% 60% at 72% 45%, var(--orvex-hero-glow-1), transparent 68%),
+    radial-gradient(45% 55% at 88% 72%, var(--orvex-hero-glow-2), transparent 72%),
+    linear-gradient(to right, var(--orvex-grid-line) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--orvex-grid-line) 1px, transparent 1px);
+  background-size: auto, auto, 72px 72px, 72px 72px;
+}
+
+.pub-hero-grid {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1.02fr) minmax(0, 1.12fr);
+  gap: 28px;
+  align-items: center;
+}
+
+.pub-hero-copy {
+  position: relative;
+  z-index: 4;
+}
+
+.pub-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--orvex-brand-border);
+  color: var(--orvex-brand);
+  font-family: var(--orvex-font-display);
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  margin-bottom: 26px;
+}
+
+.pub-hero-title {
+  margin: 0 0 24px;
+  font-family: var(--orvex-font-display);
+  font-size: clamp(2.9rem, 5.4vw, 4.9rem);
+  font-weight: 700;
+  line-height: 0.99;
+  letter-spacing: -0.035em;
+  color: var(--orvex-text);
+}
+
+.pub-gradient-text {
+  background: var(--orvex-gradient-text);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.pub-hero-subtitle {
+  margin: 0 0 36px;
+  font-size: 16.5px;
+  line-height: 1.68;
+  color: var(--orvex-text-secondary);
+  max-width: 500px;
+}
+
+.pub-hero-ctas {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  margin-bottom: 38px;
+}
+
+.pub-hero-pillars {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 22px;
+  font-size: 11.5px;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--orvex-titanium);
+}
+
+.pub-hero-pillars span {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.pub-hero-pillars svg {
+  color: var(--orvex-brand);
+}
+
+/* Dominant Right-Side Humanoid Robotics Stage */
+.obsidian-robot-stage {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 580px;
+  width: 100%;
+}
+
+.obsidian-robot-haze {
+  position: absolute;
+  width: 480px;
+  height: 480px;
+  border-radius: 50%;
+  background: radial-gradient(
+    circle,
+    var(--orvex-hero-glow-1) 0%,
+    var(--orvex-hero-glow-2) 48%,
+    transparent 74%
+  );
+  filter: blur(42px);
+  pointer-events: none;
+}
+
+.obsidian-reticle {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.obsidian-reticle-ring {
+  position: absolute;
+  border-radius: 50%;
+  border: 1px solid var(--orvex-brand-border);
+}
+
+.obsidian-reticle-ring.outer {
+  width: 500px;
+  height: 500px;
+  opacity: 0.42;
+}
+
+.obsidian-reticle-ring.inner {
+  width: 380px;
+  height: 380px;
+  border-style: dashed;
+  opacity: 0.28;
+}
+
+.obsidian-reticle-axis {
+  position: absolute;
+  background: var(--orvex-border);
+  opacity: 0.32;
+}
+
+.obsidian-reticle-axis.h {
+  width: 560px;
+  height: 1px;
+}
+
+.obsidian-reticle-axis.v {
+  width: 1px;
+  height: 560px;
+}
+
+.obsidian-particles {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 3;
+}
+
+.obsidian-particle {
+  position: absolute;
+  border-radius: 50%;
+  background: var(--orvex-gold);
+  opacity: 0.55;
+  box-shadow: 0 0 10px var(--orvex-gold);
+  animation: obsidian-float 7s ease-in-out infinite;
+}
+
+@keyframes obsidian-float {
+  0%,
+  100% {
+    transform: translateY(0px);
+    opacity: 0.3;
+  }
+  50% {
+    transform: translateY(-14px);
+    opacity: 0.85;
+  }
+}
+
+.obsidian-robot-frame {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  max-width: 560px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+
+.obsidian-robot-img {
+  width: 100%;
+  max-height: 620px;
+  object-fit: contain;
+  display: block;
+  user-select: none;
+  -webkit-mask-image: radial-gradient(ellipse 66% 70% at 50% 50%, black 48%, transparent 94%);
+  mask-image: radial-gradient(ellipse 66% 70% at 50% 50%, black 48%, transparent 94%);
+}
+
+.obsidian-robot-vignette {
+  position: absolute;
+  inset: auto 0 0 0;
+  height: 90px;
+  background: linear-gradient(to top, var(--orvex-bg), transparent);
+  pointer-events: none;
+}
+
+.obsidian-spec-tag {
+  position: absolute;
+  bottom: 18px;
+  right: 12px;
+  z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 14px;
+  border-radius: 4px;
+  background: var(--orvex-surface-glass);
+  backdrop-filter: blur(12px);
+  border: 1px solid var(--orvex-brand-border);
+  font-family: var(--orvex-font-display);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--orvex-text-secondary);
+}
+
+.obsidian-spec-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--orvex-gold);
+  box-shadow: 0 0 8px var(--orvex-gold);
+}
+
+.obsidian-spec-sep {
+  color: var(--orvex-titanium);
+}
+
+/* Sections */
+.pub-section {
+  padding: 96px 0;
+  border-top: 1px solid var(--orvex-border);
+}
+
+.pub-section-alt {
+  background: var(--orvex-surface-subtle);
+}
+
+.pub-section-head {
+  max-width: 680px;
+  margin-bottom: 50px;
+}
+
+.pub-section-kicker {
+  font-family: var(--orvex-font-display);
+  font-size: 11.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.18em;
+  color: var(--orvex-brand);
+  margin-bottom: 12px;
+}
+
+.pub-section-head h2 {
+  margin: 0 0 14px;
+  font-family: var(--orvex-font-display);
+  font-size: clamp(2rem, 3.6vw, 3rem);
+  font-weight: 700;
+  line-height: 1.06;
+  letter-spacing: -0.03em;
+  color: var(--orvex-text);
+}
+
+.pub-section-head p {
+  margin: 0;
+  font-size: 15.5px;
+  line-height: 1.65;
+  color: var(--orvex-text-secondary);
+}
+
+/* Asymmetric Bento Capabilities Grid */
+.pub-cap-grid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 18px;
+}
+
+.pub-cap-card {
+  grid-column: span 2;
+  padding: 30px;
+  border-radius: 10px;
+  background: var(--orvex-surface);
+  border: 1px solid var(--orvex-border);
+  box-shadow: var(--orvex-shadow-sm);
+  transition: transform 0.22s ease, border-color 0.22s ease, box-shadow 0.22s ease;
+}
+
+.pub-cap-card.featured {
+  grid-column: span 3;
+  background:
+    linear-gradient(155deg, var(--orvex-brand-subtle), transparent 60%),
+    var(--orvex-surface);
+}
+
+.pub-cap-card:hover {
+  transform: translateY(-4px);
+  border-color: var(--orvex-gold);
+  box-shadow: var(--orvex-shadow-md);
+}
+
+.pub-cap-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--orvex-brand-subtle);
+  border: 1px solid var(--orvex-brand-border);
+  color: var(--orvex-brand);
+  margin-bottom: 18px;
+}
+
+.pub-cap-icon.copper {
+  background: var(--orvex-accent-secondary-subtle);
+  border-color: rgba(169, 87, 50, 0.36);
+  color: var(--orvex-copper);
+}
+
+.pub-cap-card h3 {
+  margin: 0 0 10px;
+  font-family: var(--orvex-font-display);
+  font-size: 19px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--orvex-text);
+}
+
+.pub-cap-card p {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--orvex-text-secondary);
+}
+
+/* Interactive Product Preview */
+.pub-preview-tabs {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 5px;
+  border-radius: 8px;
+  background: var(--orvex-surface);
+  border: 1px solid var(--orvex-border);
+  margin-bottom: 22px;
+}
+
+.pub-preview-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 9px 16px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: var(--orvex-text-secondary);
+  font-family: var(--orvex-font-display);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  transition: background 0.16s ease, color 0.16s ease;
+}
+
+.pub-preview-tab.active {
+  background: var(--orvex-gradient-brand);
+  color: #101112;
+}
+
+.pub-preview-panel {
+  background: var(--orvex-surface);
+  border: 1px solid var(--orvex-border-strong);
+  border-radius: 12px;
+  box-shadow: var(--orvex-shadow-md);
+  overflow: hidden;
+}
+
+.pub-console-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 13px 18px;
+  border-bottom: 1px solid var(--orvex-border);
+  background: var(--orvex-surface-subtle);
+}
+
+.pub-console-dots {
+  display: inline-flex;
+  gap: 6px;
+}
+
+.pub-console-dots i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--orvex-titanium);
+  opacity: 0.6;
+  display: block;
+}
+
+.pub-console-title {
+  font-family: var(--orvex-font-display);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--orvex-text-muted);
+}
+
+.pub-console-badge {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  padding: 3px 9px;
+  border-radius: 4px;
+  background: var(--orvex-brand-subtle);
+  border: 1px solid var(--orvex-brand-border);
+  color: var(--orvex-brand);
+}
+
+.pub-preview-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+  padding: 24px;
+}
+
+.pub-preview-card {
+  padding: 20px;
+  border-radius: 8px;
+  border: 1px solid var(--orvex-border);
+  background: var(--orvex-surface-elevated);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pub-preview-card span {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--orvex-brand);
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+}
+
+.pub-preview-card strong {
+  font-family: var(--orvex-font-display);
+  font-size: 16px;
+  color: var(--orvex-text);
+}
+
+.pub-preview-card p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--orvex-text-secondary);
+}
+
+.pub-demo-note {
+  font-size: 12px;
+  color: var(--orvex-text-muted);
+  margin-top: 14px;
+}
+
+/* How ORVEX Works */
+.pub-steps {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.pub-step {
+  padding: 22px 18px;
+  border-radius: 10px;
+  background: var(--orvex-surface);
+  border: 1px solid var(--orvex-border);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  transition: transform 0.18s ease, border-color 0.18s ease;
+}
+
+.pub-step:hover {
+  transform: translateY(-3px);
+  border-color: var(--orvex-gold);
+}
+
+.pub-step-num {
+  font-family: var(--orvex-font-display);
+  font-size: 22px;
+  font-weight: 700;
+  background: var(--orvex-gradient-text);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.pub-step h3 {
+  margin: 0;
+  font-family: var(--orvex-font-display);
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--orvex-text);
+  line-height: 1.25;
+}
+
+.pub-step p {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--orvex-text-secondary);
+}
+
+/* Security Grid */
+.pub-security-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+}
+
+.pub-security-card {
+  padding: 26px;
+  border-radius: 10px;
+  background: var(--orvex-surface);
+  border: 1px solid var(--orvex-border);
+  display: flex;
+  gap: 18px;
+  align-items: flex-start;
+  transition: border-color 0.18s ease;
+}
+
+.pub-security-card:hover {
+  border-color: var(--orvex-gold);
+}
+
+.pub-security-card h3 {
+  margin: 0 0 6px;
+  font-family: var(--orvex-font-display);
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--orvex-text);
+}
+
+.pub-security-card p {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.6;
+  color: var(--orvex-text-secondary);
+}
+
+/* Monumental Final CTA */
+.pub-cta-card {
+  position: relative;
+  overflow: hidden;
+  padding: 76px 44px;
+  border-radius: 14px;
+  background: var(--orvex-surface);
+  border: 1px solid var(--orvex-brand-border);
+  box-shadow: var(--orvex-shadow-lg);
+  text-align: center;
+}
+
+.pub-cta-card::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(65% 100% at 20% 0%, var(--orvex-hero-glow-1), transparent 70%),
+    radial-gradient(60% 90% at 85% 100%, var(--orvex-hero-glow-2), transparent 70%),
+    linear-gradient(to right, var(--orvex-grid-line) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--orvex-grid-line) 1px, transparent 1px);
+  background-size: auto, auto, 56px 56px, 56px 56px;
+  pointer-events: none;
+}
+
+.pub-cta-inner {
+  position: relative;
+  max-width: 640px;
+  margin: 0 auto;
+}
+
+.pub-cta-inner h2 {
+  margin: 0 0 14px;
+  font-family: var(--orvex-font-display);
+  font-size: clamp(2.1rem, 4vw, 3.2rem);
+  font-weight: 700;
+  line-height: 1.05;
+  letter-spacing: -0.03em;
+}
+
+.pub-cta-inner p {
+  margin: 0 0 32px;
+  font-size: 15.5px;
+  line-height: 1.62;
+  color: var(--orvex-text-secondary);
+}
+
+.pub-cta-btns {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 14px;
+}
+
+/* Footer */
+.pub-footer {
+  border-top: 1px solid var(--orvex-border);
+  background: var(--orvex-surface);
+  padding: 52px 0 30px;
+}
+
+.pub-footer-inner {
+  display: flex;
+  justify-content: space-between;
+  gap: 40px;
+  padding-bottom: 34px;
+}
+
+.pub-footer-brand {
+  max-width: 390px;
+}
+
+.pub-footer-desc {
+  margin: 14px 0 0;
+  font-size: 13px;
+  line-height: 1.62;
+  color: var(--orvex-text-muted);
+}
+
+.pub-footer-cols {
+  display: flex;
+  gap: 56px;
+}
+
+.pub-footer-col {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.pub-footer-col h3 {
+  margin: 0 0 4px;
+  font-family: var(--orvex-font-display);
+  font-size: 11.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.14em;
+  color: var(--orvex-text);
+}
+
+.pub-footer-col a {
+  font-size: 13px;
+  color: var(--orvex-text-secondary);
+  transition: color 0.15s ease;
+}
+
+.pub-footer-col a:hover {
+  color: var(--orvex-brand);
+}
+
+.pub-footer-bottom {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding-top: 22px;
+  border-top: 1px solid var(--orvex-border);
+  font-size: 12px;
+  color: var(--orvex-text-muted);
+}
+
+/* Responsive */
+@media (max-width: 1024px) {
+  .pub-hero {
+    min-height: auto;
+    padding: 56px 0 40px;
+  }
+
+  .pub-hero-grid {
+    grid-template-columns: 1fr;
+    gap: 32px;
+  }
+
+  .obsidian-robot-stage {
+    min-height: 440px;
+  }
+
+  .obsidian-robot-img {
+    max-height: 460px;
+  }
+
+  .obsidian-reticle-ring.outer {
+    width: 380px;
+    height: 380px;
+  }
+
+  .obsidian-reticle-ring.inner {
+    width: 280px;
+    height: 280px;
+  }
+
+  .pub-cap-card,
+  .pub-cap-card.featured {
+    grid-column: span 3;
+  }
+
+  .pub-steps {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 768px) {
+  .pub-container {
+    padding: 0 20px;
+  }
+
+  .pub-nav-links,
+  .pub-nav-login,
+  .pub-nav-actions > .pub-btn,
+  .pub-nav-actions > .orvex-theme-toggle {
+    display: none;
+  }
+
+  .pub-mobile-toggle {
+    display: inline-flex;
+  }
+
+  .obsidian-robot-stage {
+    min-height: 340px;
+  }
+
+  .obsidian-robot-img {
+    max-height: 360px;
+  }
+
+  .obsidian-reticle-ring.outer {
+    width: 290px;
+    height: 290px;
+  }
+
+  .obsidian-reticle-ring.inner {
+    width: 210px;
+    height: 210px;
+  }
+
+  .obsidian-spec-tag {
+    bottom: 6px;
+    right: 50%;
+    transform: translateX(50%);
+    white-space: nowrap;
+  }
+
+  .pub-section {
+    padding: 64px 0;
+  }
+
+  .pub-cap-card,
+  .pub-cap-card.featured {
+    grid-column: span 6;
+  }
+
+  .pub-preview-grid,
+  .pub-security-grid,
+  .pub-steps {
+    grid-template-columns: 1fr;
+  }
+
+  .pub-footer-inner {
+    flex-direction: column;
+  }
+
+  .pub-footer-cols {
+    gap: 36px;
+  }
+
+  .pub-cta-card {
+    padding: 46px 22px;
+  }
+}

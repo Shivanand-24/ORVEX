@@ -9,6 +9,7 @@ from app.core.errors import BadRequestError, NotFoundError
 
 logger = logging.getLogger(__name__)
 from app.models.knowledge import KnowledgeDocument
+from app.repositories.job_repository import job_repository
 from app.repositories.knowledge_document_repository import knowledge_document_repository
 from app.repositories.knowledge_source_repository import knowledge_source_repository
 from app.schemas.knowledge import (
@@ -172,6 +173,18 @@ class KnowledgeDocumentService:
     ) -> None:
         doc = await self.get_document(db, document_id, organization_id=organization_id)
         storage_path = doc.storage_path
+        await job_repository.cancel_by_resource(
+            db,
+            organization_id=doc.organization_id,
+            job_type="document_ingest",
+            resource_id=doc.id,
+        )
+        await job_repository.cancel_by_resource(
+            db,
+            organization_id=doc.organization_id,
+            job_type="document_reindex",
+            resource_id=doc.id,
+        )
         await knowledge_document_repository.delete(db, doc)
         await db.commit()
         self._delete_stored_file(storage_path)

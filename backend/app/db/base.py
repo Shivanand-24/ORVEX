@@ -7,6 +7,7 @@ from app.models.membership import OrganizationMembership  # noqa
 from app.models.knowledge import KnowledgeSource, KnowledgeDocument  # noqa
 from app.models.assistant import Conversation, AssistantMessage  # noqa
 from app.models.agent import Agent, AgentKnowledgeSource, AgentTool  # noqa
-from app.models.agent_execution import AgentExecution  # noqa
+from app.models.agent_execution import AgentExecution, AgentExecutionStep  # noqa
 from app.models.workflow import Workflow, WorkflowStep, WorkflowExecution  # noqa
 from app.models.audit import AuditLog  # noqa
+from app.models.job import BackgroundJob  # noqa

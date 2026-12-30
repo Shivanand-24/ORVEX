@@ -1,6 +1,7 @@
 from typing import List, Optional, Union
 from uuid import UUID
-from fastapi import APIRouter, Body, Depends, Query, status
+from fastapi import APIRouter, Body, Depends, Header, Query, status
+from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import get_current_user
@@ -11,8 +12,11 @@ from app.core.authorization import (
 )
 from app.core.errors import BadRequestError
 from app.db.session import get_db_session
+from app.embeddings import EmbeddingGateway, get_embedding_gateway
+from app.llm import LLMGateway, get_llm_gateway
 from app.models.membership import OrganizationMembership
 from app.models.user import User
+from app.schemas.job import JobAcceptedResponse, JobResponse
 from app.schemas.workflow import (
     WorkflowCreate,
     WorkflowUpdate,
@@ -25,6 +29,7 @@ from app.schemas.workflow import (
     WorkflowApprovalRequest,
     WorkflowCancellationRequest,
 )
+from app.services.job_service import normalize_idempotency_key
 from app.services.workflow_service import workflow_service
 
 router = APIRouter()
@@ -124,6 +129,7 @@ async def update_workflow(
         workflow_id=workflow_id,
         schema=payload,
         organization_id=membership.organization_id,
+        actor_user_id=membership.user_id,
     )
 
 
@@ -144,6 +150,7 @@ async def toggle_workflow_status(
         db=db,
         workflow_id=workflow_id,
         organization_id=membership.organization_id,
+        actor_user_id=membership.user_id,
     )
 
 
@@ -166,6 +173,7 @@ async def set_workflow_status(
         workflow_id=workflow_id,
         schema=WorkflowUpdate(status=payload.status),
         organization_id=membership.organization_id,
+        actor_user_id=membership.user_id,
     )
 
 
@@ -185,6 +193,7 @@ async def delete_workflow(
         db=db,
         workflow_id=workflow_id,
         organization_id=membership.organization_id,
+        actor_user_id=membership.user_id,
     )
 
 
@@ -217,18 +226,23 @@ async def replace_workflow_steps(
 
 @router.post(
     "/{workflow_id}/execute",
-    response_model=WorkflowExecutionResponse,
+    response_model=Union[WorkflowExecutionResponse, JobAcceptedResponse],
     status_code=status.HTTP_201_CREATED,
     summary="Execute Workflow",
-    description="Triggers execution run for an Active workflow (admin/member).",
+    description="Triggers execution run for an Active workflow (admin/member). Set async_mode=true to enqueue a background job (HTTP 202).",
 )
 async def execute_workflow(
     workflow_id: UUID,
     payload: Optional[WorkflowExecuteRequest] = None,
     organization_id: UUID = Query(..., description="Tenant organization ID (required)"),
+    async_mode: bool = Query(False, description="Enqueue workflow execution asynchronously (HTTP 202)"),
+    idempotency_key: str | None = Header(None, alias="Idempotency-Key"),
     membership: OrganizationMembership = Depends(require_org_roles("admin", "member")),
     db: AsyncSession = Depends(get_db_session),
-) -> WorkflowExecutionResponse:
+    gateway: LLMGateway = Depends(get_llm_gateway),
+    embedding_gateway: EmbeddingGateway = Depends(get_embedding_gateway),
+) -> Union[WorkflowExecutionResponse, JSONResponse]:
+    cleaned_key = normalize_idempotency_key(idempotency_key)
     if (
         payload is not None
         and payload.organization_id is not None
@@ -236,12 +250,31 @@ async def execute_workflow(
     ):
         raise BadRequestError("Conflicting organization_id values.")
 
+    if async_mode:
+        _exec_res, job, created = await workflow_service.execute_workflow_and_enqueue(
+            db=db,
+            workflow_id=workflow_id,
+            triggered_by_user_id=membership.user_id,
+            organization_id=membership.organization_id,
+            idempotency_key=cleaned_key,
+        )
+        envelope = JobAcceptedResponse(
+            job=JobResponse.model_validate(job),
+            duplicate=not created,
+        )
+        return JSONResponse(
+            status_code=status.HTTP_202_ACCEPTED,
+            content=envelope.model_dump(mode="json"),
+        )
+
     # Always derive actor from authenticated membership, never client payload.
     return await workflow_service.execute_workflow(
         db=db,
         workflow_id=workflow_id,
         triggered_by_user_id=membership.user_id,
         organization_id=membership.organization_id,
+        llm_gateway=gateway,
+        embedding_gateway=embedding_gateway,
     )
 
 
@@ -291,25 +324,49 @@ async def get_execution_detail(
 
 @router.post(
     "/executions/{execution_id}/approve",
-    response_model=WorkflowExecutionResponse,
+    response_model=Union[WorkflowExecutionResponse, JobAcceptedResponse],
     status_code=status.HTTP_200_OK,
     summary="Approve Workflow Execution",
-    description="Approves a workflow run paused in 'waiting_approval' and resumes traversal (admin/member).",
+    description="Approves a workflow run paused in 'waiting_approval' and resumes traversal (admin/member). Set async_mode=true to enqueue resume asynchronously (HTTP 202).",
 )
 async def approve_workflow_execution(
     execution_id: UUID,
     payload: WorkflowApprovalRequest,
     organization_id: UUID = Query(..., description="Tenant organization ID (required)"),
+    async_mode: bool = Query(False, description="Enqueue workflow resume asynchronously (HTTP 202)"),
+    idempotency_key: str | None = Header(None, alias="Idempotency-Key"),
     membership: OrganizationMembership = Depends(require_org_roles("admin", "member")),
     db: AsyncSession = Depends(get_db_session),
-) -> WorkflowExecutionResponse:
+    gateway: LLMGateway = Depends(get_llm_gateway),
+    embedding_gateway: EmbeddingGateway = Depends(get_embedding_gateway),
+) -> Union[WorkflowExecutionResponse, JSONResponse]:
+    cleaned_key = normalize_idempotency_key(idempotency_key)
     # Always derive approver from authenticated membership, never client payload.
     verified_payload = payload.model_copy(update={"user_id": membership.user_id})
+    if async_mode:
+        _exec_res, job, created = await workflow_service.approve_execution_and_enqueue(
+            db=db,
+            execution_id=execution_id,
+            payload=verified_payload,
+            organization_id=membership.organization_id,
+            idempotency_key=cleaned_key,
+        )
+        envelope = JobAcceptedResponse(
+            job=JobResponse.model_validate(job),
+            duplicate=not created,
+        )
+        return JSONResponse(
+            status_code=status.HTTP_202_ACCEPTED,
+            content=envelope.model_dump(mode="json"),
+        )
+
     return await workflow_service.approve_execution(
         db=db,
         execution_id=execution_id,
         payload=verified_payload,
         organization_id=membership.organization_id,
+        llm_gateway=gateway,
+        embedding_gateway=embedding_gateway,
     )
 
 

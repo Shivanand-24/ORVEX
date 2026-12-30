@@ -1,6 +1,7 @@
-from typing import List
+from typing import List, Union
 from uuid import UUID
-from fastapi import APIRouter, Depends, File, Form, Query, Response, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, Header, Query, Response, UploadFile, status
+from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import get_current_user
@@ -14,6 +15,7 @@ from app.core.errors import AppException
 from app.db.session import get_db_session
 from app.models.membership import OrganizationMembership
 from app.models.user import User
+from app.schemas.job import JobAcceptedResponse, JobResponse
 from app.schemas.knowledge import (
     KnowledgeDocumentCreate,
     KnowledgeDocumentResponse,
@@ -23,6 +25,7 @@ from app.schemas.knowledge import (
     KnowledgeSourceUpdate,
 )
 from app.services.document_ingestion_service import document_ingestion_service
+from app.services.job_service import normalize_idempotency_key
 from app.services.knowledge_document_service import knowledge_document_service
 from app.services.knowledge_source_service import knowledge_source_service
 
@@ -225,19 +228,22 @@ async def update_knowledge_document(
 
 @router.post(
     "/sources/{source_id}/documents/upload",
-    response_model=KnowledgeDocumentResponse,
+    response_model=Union[KnowledgeDocumentResponse, JobAcceptedResponse],
     status_code=status.HTTP_201_CREATED,
     summary="Upload and Index Knowledge Document",
-    description="Upload a document file, extract text, chunk, generate embeddings, and index into pgvector (admin/member).",
+    description="Upload a document file, extract text, chunk, generate embeddings, and index into pgvector (admin/member). Set async_mode=true to enqueue a background job and return HTTP 202.",
 )
 async def upload_knowledge_document(
     source_id: UUID,
     organization_id: UUID = Query(..., description="Tenant organization ID (required)"),
+    async_mode: bool = Query(False, description="Enqueue document ingestion asynchronously (HTTP 202)"),
+    idempotency_key: str | None = Header(None, alias="Idempotency-Key"),
     file: UploadFile = File(..., description="Document file (.txt, .md, .pdf, .docx)"),
     title: str | None = Form(None, description="Optional document display title"),
     membership: OrganizationMembership = Depends(require_org_roles("admin", "member")),
     db: AsyncSession = Depends(get_db_session),
-) -> KnowledgeDocumentResponse:
+) -> Union[KnowledgeDocumentResponse, JSONResponse]:
+    cleaned_key = normalize_idempotency_key(idempotency_key)
     chunk_size = 64 * 1024
     max_bytes = settings.MAX_UPLOAD_SIZE_BYTES
     buffer = bytearray()
@@ -259,6 +265,25 @@ async def upload_knowledge_document(
         buffer.clear()
         await file.close()
 
+    if async_mode:
+        _document, job, created = await document_ingestion_service.create_pending_upload_and_enqueue(
+            db=db,
+            source_id=source_id,
+            organization_id=membership.organization_id,
+            filename=file.filename or "",
+            file_bytes=file_bytes,
+            title=title,
+            idempotency_key=cleaned_key,
+        )
+        envelope = JobAcceptedResponse(
+            job=JobResponse.model_validate(job),
+            duplicate=not created,
+        )
+        return JSONResponse(
+            status_code=status.HTTP_202_ACCEPTED,
+            content=envelope.model_dump(mode="json"),
+        )
+
     document = await document_ingestion_service.ingest_upload(
         db=db,
         source_id=source_id,
@@ -272,17 +297,36 @@ async def upload_knowledge_document(
 
 @router.post(
     "/documents/{document_id}/reindex",
-    response_model=KnowledgeDocumentResponse,
+    response_model=Union[KnowledgeDocumentResponse, JobAcceptedResponse],
     status_code=status.HTTP_200_OK,
     summary="Re-index Knowledge Document",
-    description="Re-extract, re-chunk, and atomically re-index a stored knowledge document (admin/member).",
+    description="Re-extract, re-chunk, and atomically re-index a stored knowledge document (admin/member). Set async_mode=true to enqueue a background job and return HTTP 202.",
 )
 async def reindex_knowledge_document(
     document_id: UUID,
     organization_id: UUID = Query(..., description="Tenant organization ID (required)"),
+    async_mode: bool = Query(False, description="Enqueue document reindex asynchronously (HTTP 202)"),
+    idempotency_key: str | None = Header(None, alias="Idempotency-Key"),
     membership: OrganizationMembership = Depends(require_org_roles("admin", "member")),
     db: AsyncSession = Depends(get_db_session),
-) -> KnowledgeDocumentResponse:
+) -> Union[KnowledgeDocumentResponse, JSONResponse]:
+    cleaned_key = normalize_idempotency_key(idempotency_key)
+    if async_mode:
+        job, created = await document_ingestion_service.enqueue_reindex(
+            db=db,
+            document_id=document_id,
+            organization_id=membership.organization_id,
+            idempotency_key=cleaned_key,
+        )
+        envelope = JobAcceptedResponse(
+            job=JobResponse.model_validate(job),
+            duplicate=not created,
+        )
+        return JSONResponse(
+            status_code=status.HTTP_202_ACCEPTED,
+            content=envelope.model_dump(mode="json"),
+        )
+
     document = await document_ingestion_service.reindex_document(
         db=db,
         document_id=document_id,

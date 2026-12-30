@@ -85,3 +85,27 @@ class CancellationRequest(BaseModel):
     reason: str | None = Field(
         None, max_length=500, description="Optional reason for execution cancellation"
     )
+
+
+class AgentExecutionStepResponse(BaseModel):
+    """Safe, bounded summary of a persisted AgentExecutionStep.
+
+    Intentionally omits `pending_action_payload` and `action_digest` so raw
+    pending tool arguments or internal verification digests are never exposed.
+    """
+
+    id: UUID
+    execution_id: UUID
+    organization_id: UUID
+    step_number: int
+    step_type: str
+    tool_name: str | None
+    status: str
+    input_summary: dict | None
+    output_summary: dict | None
+    tokens_used: int
+    latency_ms: int
+    error_message: str | None
+    created_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)

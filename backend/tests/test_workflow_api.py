@@ -756,7 +756,7 @@ async def test_workflow_execution_pauses_for_approval(client: TestClient, setup_
             "steps": [
                 {"step_id": "trigger", "title": "Trigger", "type": "Trigger", "config": {}, "next_step_ids": ["approval_gate"]},
                 {"step_id": "approval_gate", "title": "Approval Gate", "type": "Human Approval", "config": {"approver_role": "admin"}, "next_step_ids": ["final_action"]},
-                {"step_id": "final_action", "title": "Final Action", "type": "Action", "config": {"action_type": "post_message"}, "next_step_ids": []},
+                {"step_id": "final_action", "title": "Final Action", "type": "Action", "config": {"action_type": "notify"}, "next_step_ids": []},
             ],
         },
     )
@@ -826,7 +826,7 @@ async def test_workflow_approval_resumes_to_completion(client: TestClient, setup
             "steps": [
                 {"step_id": "trigger", "title": "Trigger", "type": "Trigger", "config": {}, "next_step_ids": ["gate"]},
                 {"step_id": "gate", "title": "Approval Gate", "type": "Human Approval", "config": {}, "next_step_ids": ["finish"]},
-                {"step_id": "finish", "title": "Finish Action", "type": "Action", "config": {"action_type": "complete"}, "next_step_ids": []},
+                {"step_id": "finish", "title": "Finish Action", "type": "Action", "config": {"action_type": "record_result"}, "next_step_ids": []},
             ],
         },
     )
@@ -974,7 +974,7 @@ async def test_workflow_execution_audit_logging_privacy(client: TestClient, setu
             "steps": [
                 {"step_id": "trigger", "title": "Trigger", "type": "Trigger", "config": {}, "next_step_ids": ["gate"]},
                 {"step_id": "gate", "title": "Gate", "type": "Human Approval", "config": {}, "next_step_ids": ["action"]},
-                {"step_id": "action", "title": "Action", "type": "Action", "config": {"action_type": "do_task"}, "next_step_ids": []},
+                {"step_id": "action", "title": "Action", "type": "Action", "config": {"action_type": "log_event"}, "next_step_ids": []},
             ],
         },
     )

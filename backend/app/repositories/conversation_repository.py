@@ -30,15 +30,32 @@ class ConversationRepository:
         self,
         db: AsyncSession,
         organization_id: UUID | None = None,
+        user_id: UUID | None = None,
         skip: int = 0,
         limit: int = 100,
     ) -> Sequence[Conversation]:
         stmt = select(Conversation)
         if organization_id is not None:
             stmt = stmt.where(Conversation.organization_id == organization_id)
+        if user_id is not None:
+            stmt = stmt.where(Conversation.user_id == user_id)
         stmt = stmt.order_by(Conversation.updated_at.desc()).offset(skip).limit(limit)
         result = await db.execute(stmt)
         return result.scalars().all()
+
+    async def count(
+        self,
+        db: AsyncSession,
+        organization_id: UUID | None = None,
+        user_id: UUID | None = None,
+    ) -> int:
+        stmt = select(func.count(Conversation.id))
+        if organization_id is not None:
+            stmt = stmt.where(Conversation.organization_id == organization_id)
+        if user_id is not None:
+            stmt = stmt.where(Conversation.user_id == user_id)
+        result = await db.execute(stmt)
+        return result.scalar_one() or 0
 
     async def get_by_id(
         self, db: AsyncSession, conversation_id: UUID

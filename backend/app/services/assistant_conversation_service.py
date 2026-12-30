@@ -59,6 +59,7 @@ class AssistantConversationService:
         self,
         db: AsyncSession,
         organization_id: UUID | None = None,
+        user_id: UUID | None = None,
         skip: int = 0,
         limit: int = 100,
     ) -> list[ConversationResponse]:
@@ -68,7 +69,11 @@ class AssistantConversationService:
                 raise NotFoundError(f"Organization with ID '{organization_id}' not found.")
 
         conversations = await conversation_repository.list(
-            db, organization_id=organization_id, skip=skip, limit=limit
+            db,
+            organization_id=organization_id,
+            user_id=user_id,
+            skip=skip,
+            limit=limit,
         )
 
         responses: list[ConversationResponse] = []
@@ -86,6 +91,18 @@ class AssistantConversationService:
                 )
             )
         return responses
+
+    async def count_conversations(
+        self,
+        db: AsyncSession,
+        organization_id: UUID | None = None,
+        user_id: UUID | None = None,
+    ) -> int:
+        return await conversation_repository.count(
+            db,
+            organization_id=organization_id,
+            user_id=user_id,
+        )
 
     async def get_conversation(
         self,

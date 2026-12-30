@@ -1,5 +1,5 @@
 from fastapi import APIRouter
-from app.api.v1 import agents, assistant, auth, executions, health, knowledge, memberships, organizations, users, workflows
+from app.api.v1 import agents, assistant, auth, executions, health, jobs, knowledge, memberships, organizations, users, workflows
 
 api_router = APIRouter()
 
@@ -22,3 +22,4 @@ api_router.include_router(assistant.router, prefix="/assistant", tags=["Assistan
 api_router.include_router(agents.router, prefix="/agents", tags=["Agents"])
 api_router.include_router(executions.router, tags=["Executions"])
 api_router.include_router(workflows.router, prefix="/workflows", tags=["Workflows"])
+api_router.include_router(jobs.router, prefix="/jobs", tags=["Jobs"])

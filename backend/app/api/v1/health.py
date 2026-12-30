@@ -47,13 +47,13 @@ async def get_db_health(db: AsyncSession = Depends(get_db_session)) -> DatabaseH
             )
         raise Exception("Unexpected query result")
     except Exception as exc:
-        logger.warning("Database health check failed: %s", str(exc))
+        logger.warning("Database health check failed (%s)", type(exc).__name__)
         return JSONResponse(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             content=DatabaseHealthResponse(
                 status="error",
                 database="PostgreSQL",
                 connected=False,
-                details=f"Database connection failed: {str(exc)}",
+                details="Database connection unavailable.",
             ).model_dump(),
         )

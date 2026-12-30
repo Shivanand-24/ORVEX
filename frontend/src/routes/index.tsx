@@ -3,6 +3,7 @@ import { createBrowserRouter } from "react-router-dom";
 import AppLayout from "../layouts/AppLayout";
 import ProtectedRoute from "../components/auth/ProtectedRoute";
 
+import Landing from "../pages/Landing/Landing";
 import Login from "../pages/Auth/Login";
 import Register from "../pages/Auth/Register";
 import Dashboard from "../pages/Dashboard/Dashboard";
@@ -18,6 +19,11 @@ import RouteError from "../pages/RouteError/RouteError";
 
 const router = createBrowserRouter([
   {
+    path: "/",
+    element: <Landing />,
+    errorElement: <RouteError />,
+  },
+  {
     path: "/login",
     element: <Login />,
     errorElement: <RouteError />,
@@ -28,7 +34,6 @@ const router = createBrowserRouter([
     errorElement: <RouteError />,
   },
   {
-    path: "/",
     element: (
       <ProtectedRoute>
         <AppLayout />
@@ -37,7 +42,7 @@ const router = createBrowserRouter([
     errorElement: <RouteError />,
     children: [
       {
-        index: true,
+        path: "dashboard",
         element: <Dashboard />,
       },
       {

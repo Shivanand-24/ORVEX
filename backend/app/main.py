@@ -8,6 +8,7 @@ from app.api.v1.router import api_router
 from app.core.config import settings
 from app.core.cors import setup_cors
 from app.core.errors import setup_exception_handlers
+from app.db.session import engine
 
 # Configure application logging
 logging.basicConfig(
@@ -21,8 +22,11 @@ logger = logging.getLogger("orvex.backend")
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     """Lifespan context manager for application startup and shutdown events."""
     logger.info("Starting %s (%s)...", settings.APP_NAME, settings.APP_ENV)
-    yield
-    logger.info("Shutting down %s...", settings.APP_NAME)
+    try:
+        yield
+    finally:
+        logger.info("Shutting down %s — disposing database engine pool...", settings.APP_NAME)
+        await engine.dispose()
 
 
 def create_application() -> FastAPI:

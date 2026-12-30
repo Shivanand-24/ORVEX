@@ -3,6 +3,7 @@ import { Bell, Building2, ChevronDown, Search, ShieldCheck } from "lucide-react"
 import GlobalSearchModal from "./common/GlobalSearchModal";
 import NotificationPanel from "./common/NotificationPanel";
 import ProfileMenu from "./common/ProfileMenu";
+import ThemeToggle from "./common/ThemeToggle";
 import { useAuth } from "../contexts/AuthContext";
 import { notificationService } from "../services/notificationService";
 
@@ -53,6 +54,8 @@ function Topbar() {
 
       {/* Topbar Right Actions */}
       <div className="topbar-actions" style={{ position: "relative" }}>
+        <ThemeToggle />
+
         {/* Workspace Selector */}
         {organizations.length > 0 && (
           <div

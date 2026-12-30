@@ -3,7 +3,7 @@ import logging
 import os
 import uuid
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 from uuid import UUID
 
 from sqlalchemy.exc import IntegrityError
@@ -14,6 +14,7 @@ from app.core.errors import AppException, BadRequestError, ConflictError, NotFou
 from app.embeddings.errors import EmbeddingError
 from app.embeddings.gateway import EmbeddingGateway, get_embedding_gateway
 from app.embeddings.schemas import EmbeddingBatchRequest
+from app.models.job import BackgroundJob
 from app.models.knowledge import KnowledgeDocument
 from app.rag.chunking import TextChunker
 from app.rag.extractors import (
@@ -23,6 +24,7 @@ from app.rag.extractors import (
     validate_file_type,
 )
 from app.rag.vector_store import pg_vector_repository
+from app.repositories.job_repository import job_repository
 from app.repositories.knowledge_document_repository import knowledge_document_repository
 from app.repositories.knowledge_source_repository import knowledge_source_repository
 
@@ -61,7 +63,7 @@ class DocumentIngestionService:
             if parent != root and parent.is_dir() and not any(parent.iterdir()):
                 parent.rmdir()
         except OSError as exc:
-            logger.warning("Failed to clean up stored file %s: %s", storage_path, exc)
+            logger.warning("Failed to clean up stored document file (%s)", type(exc).__name__)
 
     async def ingest_upload(
         self,
@@ -153,12 +155,194 @@ class DocumentIngestionService:
             embedding_gateway=embedding_gateway,
         )
 
+    async def create_pending_upload_and_enqueue(
+        self,
+        db: AsyncSession,
+        source_id: UUID,
+        organization_id: UUID,
+        filename: str,
+        file_bytes: bytes,
+        title: Optional[str] = None,
+        idempotency_key: Optional[str] = None,
+    ) -> tuple[KnowledgeDocument, BackgroundJob, bool]:
+        """Persist a pending document and enqueue document_ingest in one transaction.
+
+        Returns `(document, job, created)`. Cleans up ONLY a newly written file if
+        DB persistence or job enqueueing fails; never deletes an existing deduplicated file.
+        """
+        source = await knowledge_source_repository.get_by_id(db, source_id)
+        if not source or source.organization_id != organization_id:
+            raise NotFoundError(f"Knowledge source with ID '{source_id}' not found.")
+
+        if not file_bytes:
+            raise BadRequestError("Uploaded file cannot be empty.")
+        if len(file_bytes) > settings.MAX_UPLOAD_SIZE_BYTES:
+            raise AppException(
+                status_code=413,
+                detail=f"File size ({len(file_bytes)} bytes) exceeds maximum allowed limit ({settings.MAX_UPLOAD_SIZE_BYTES} bytes).",
+            )
+
+        raw_ext = normalize_file_extension(filename)
+        try:
+            ext = validate_file_type(raw_ext, allowed_extensions=settings.ALLOWED_DOCUMENT_EXTENSIONS)
+        except DocumentExtractionError as exc:
+            raise BadRequestError(str(exc)) from exc
+
+        resolved_source_id = source.id
+        resolved_org_id = source.organization_id
+
+        # Check caller idempotency key BEFORE creating any file or document row
+        if idempotency_key is not None:
+            existing_job = await job_repository.find_by_idempotency_key(
+                db,
+                organization_id=resolved_org_id,
+                job_type="document_ingest",
+                idempotency_key=idempotency_key,
+            )
+            if existing_job is not None:
+                existing_doc = await knowledge_document_repository.get_by_id(
+                    db, existing_job.resource_id
+                )
+                if existing_doc is not None and existing_doc.organization_id == resolved_org_id:
+                    return existing_doc, existing_job, False
+
+        content_hash = hashlib.sha256(file_bytes).hexdigest()
+        existing = await knowledge_document_repository.get_by_source_and_hash(
+            db, source_id=resolved_source_id, content_hash=content_hash
+        )
+        if existing is not None:
+            effective_key = idempotency_key or f"doc-ingest:{existing.id}"
+            job, created = await job_repository.enqueue(
+                db,
+                organization_id=resolved_org_id,
+                job_type="document_ingest",
+                resource_id=existing.id,
+                idempotency_key=effective_key,
+                payload={"source_id": str(resolved_source_id)},
+            )
+            await db.commit()
+            return existing, job, created
+
+        safe_basename = os.path.basename(filename or "").strip()
+        display_name = (title.strip() if title and title.strip() else safe_basename) or f"document.{ext}"
+        display_name = display_name[:255]
+
+        document_id = uuid.uuid4()
+        stored_path = self._build_storage_path(resolved_org_id, document_id, ext)
+        stored_path.parent.mkdir(parents=True, exist_ok=True)
+        stored_path.write_bytes(file_bytes)
+        wrote_new_file = True
+
+        try:
+            document = await knowledge_document_repository.create(
+                db=db,
+                document_id=document_id,
+                organization_id=resolved_org_id,
+                source_id=resolved_source_id,
+                name=display_name,
+                file_type=ext.upper(),
+                storage_path=str(stored_path),
+                size_bytes=len(file_bytes),
+                processing_status="pending",
+                indexing_status="not_indexed",
+                content_hash=content_hash,
+                error_message=None,
+                chunk_count=0,
+            )
+            effective_key = idempotency_key or f"doc-ingest:{document.id}"
+            job, created = await job_repository.enqueue(
+                db,
+                organization_id=resolved_org_id,
+                job_type="document_ingest",
+                resource_id=document.id,
+                idempotency_key=effective_key,
+                payload={"source_id": str(resolved_source_id)},
+            )
+            await db.commit()
+            await db.refresh(document)
+            await db.refresh(job)
+            return document, job, created
+        except IntegrityError:
+            await db.rollback()
+            if wrote_new_file:
+                self.delete_stored_file(str(stored_path))
+            if idempotency_key is not None:
+                existing_job = await job_repository.find_by_idempotency_key(
+                    db,
+                    organization_id=resolved_org_id,
+                    job_type="document_ingest",
+                    idempotency_key=idempotency_key,
+                )
+                if existing_job is not None:
+                    existing_doc = await knowledge_document_repository.get_by_id(
+                        db, existing_job.resource_id
+                    )
+                    if existing_doc is not None and existing_doc.organization_id == resolved_org_id:
+                        return existing_doc, existing_job, False
+            existing = await knowledge_document_repository.get_by_source_and_hash(
+                db, source_id=resolved_source_id, content_hash=content_hash
+            )
+            if existing is not None:
+                job, _ = await job_repository.enqueue(
+                    db,
+                    organization_id=resolved_org_id,
+                    job_type="document_ingest",
+                    resource_id=existing.id,
+                    idempotency_key=idempotency_key or f"doc-ingest:{existing.id}",
+                    payload={"source_id": str(resolved_source_id)},
+                )
+                await db.commit()
+                return existing, job, False
+            raise
+        except Exception:
+            await db.rollback()
+            if wrote_new_file:
+                self.delete_stored_file(str(stored_path))
+            raise
+
+    async def enqueue_reindex(
+        self,
+        db: AsyncSession,
+        document_id: UUID,
+        organization_id: UUID,
+        idempotency_key: Optional[str] = None,
+    ) -> tuple[BackgroundJob, bool]:
+        """Validate a stored document and enqueue a durable document_reindex job."""
+        document = await knowledge_document_repository.get_by_id(db, document_id)
+        if not document or document.organization_id != organization_id:
+            raise NotFoundError(f"Knowledge document with ID '{document_id}' not found.")
+        if not document.storage_path or document.storage_path.startswith("storage://"):
+            raise BadRequestError("Document has no stored file available for re-indexing.")
+
+        if idempotency_key is not None:
+            existing_job = await job_repository.find_by_idempotency_key(
+                db,
+                organization_id=organization_id,
+                job_type="document_reindex",
+                idempotency_key=idempotency_key,
+            )
+            if existing_job is not None:
+                return existing_job, False
+
+        job, created = await job_repository.enqueue(
+            db,
+            organization_id=organization_id,
+            job_type="document_reindex",
+            resource_id=document.id,
+            idempotency_key=idempotency_key,
+            payload={"source_id": str(document.source_id)},
+        )
+        await db.commit()
+        await db.refresh(job)
+        return job, created
+
     async def reindex_document(
         self,
         db: AsyncSession,
         document_id: UUID,
         organization_id: UUID,
         embedding_gateway: Optional[EmbeddingGateway] = None,
+        cancel_check: Optional[Callable[[], bool]] = None,
     ) -> KnowledgeDocument:
         """Re-extract, re-chunk, and atomically re-index an existing KnowledgeDocument."""
         dialect_name = db.bind.dialect.name if db.bind else ""
@@ -197,6 +381,7 @@ class DocumentIngestionService:
             file_bytes=file_bytes,
             ext=ext,
             embedding_gateway=embedding_gateway,
+            cancel_check=cancel_check,
         )
 
     async def _process_and_index(
@@ -206,6 +391,7 @@ class DocumentIngestionService:
         file_bytes: bytes,
         ext: str,
         embedding_gateway: Optional[EmbeddingGateway] = None,
+        cancel_check: Optional[Callable[[], bool]] = None,
     ) -> KnowledgeDocument:
         # 1. Extract text
         try:
@@ -278,7 +464,15 @@ class DocumentIngestionService:
             await db.refresh(document)
             return document
 
-        # 5. Atomic vector swap + status update
+        # 5. Atomic vector swap + status update (check cancellation first to preserve existing vectors)
+        if cancel_check is not None and cancel_check():
+            logger.info("Skipping vector replacement for cancelled document %s", document.id)
+            document.indexing_status = "indexed" if (document.chunk_count or 0) > 0 else "not_indexed"
+            document.error_message = "Indexing cancelled before vector swap."
+            await db.commit()
+            await db.refresh(document)
+            return document
+
         try:
             await pg_vector_repository.delete_by_document(
                 session=db,

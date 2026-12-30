@@ -31,24 +31,26 @@ EXPECTED_TABLES = {
     "agent_knowledge_sources",
     "agent_tools",
     "agent_executions",
+    "agent_execution_steps",
     "workflows",
     "workflow_steps",
     "workflow_executions",
     "audit_logs",
+    "background_jobs",
     "knowledge_chunk_embeddings",
 }
 
 
 def test_all_16_tables_registered_in_metadata() -> None:
-    """Verify that all 16 required tables are registered in SQLAlchemy metadata."""
+    """Verify that all 18 required tables are registered in SQLAlchemy metadata."""
     registered_tables = set(Base.metadata.tables.keys())
     assert registered_tables == EXPECTED_TABLES
-    assert len(registered_tables) == 16
+    assert len(registered_tables) == 18
 
 
 def test_table_count() -> None:
-    """Verify metadata contains exactly 16 tables."""
-    assert len(Base.metadata.tables) == 16
+    """Verify metadata contains exactly 18 tables."""
+    assert len(Base.metadata.tables) == 18
 
 
 

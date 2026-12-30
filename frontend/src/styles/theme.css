@@ -1,0 +1,187 @@
+/* =========================================================
+   ORVEX — OBSIDIAN ROBOTICS DESIGN SYSTEM
+   Luxury Industrial Intelligence | Dark, Light & System
+   ========================================================= */
+
+:root {
+  --orvex-font-display: 'Space Grotesk', 'Inter', system-ui, sans-serif;
+  --orvex-font-body: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+}
+
+:root,
+:root[data-theme="light"] {
+  --orvex-bg: #f3efe8;
+  --orvex-surface: #fbf9f5;
+  --orvex-surface-subtle: #eae4d8;
+  --orvex-surface-elevated: #ffffff;
+  --orvex-surface-glass: rgba(243, 239, 232, 0.82);
+  --orvex-sidebar-bg: #ebe5da;
+
+  --orvex-border: rgba(25, 26, 27, 0.12);
+  --orvex-border-strong: rgba(25, 26, 27, 0.22);
+
+  --orvex-text: #101112;
+  --orvex-text-secondary: #3a3936;
+  --orvex-text-muted: #73736d;
+
+  /* Obsidian Robotics Palette */
+  --orvex-obsidian: #101112;
+  --orvex-charcoal: #191a1b;
+  --orvex-gold: #c49a62;
+  --orvex-copper: #a95732;
+  --orvex-ivory: #e9d7b9;
+  --orvex-titanium: #73736d;
+
+  --orvex-brand: #a95732;
+  --orvex-brand-dark: #884323;
+  --orvex-brand-light: rgba(196, 154, 98, 0.18);
+  --orvex-brand-subtle: rgba(169, 87, 50, 0.08);
+  --orvex-brand-border: rgba(169, 87, 50, 0.34);
+
+  --orvex-accent-secondary: #c49a62;
+  --orvex-accent-secondary-subtle: rgba(196, 154, 98, 0.14);
+
+  --orvex-gradient-brand: linear-gradient(125deg, #c49a62 0%, #a95732 100%);
+  --orvex-gradient-text: linear-gradient(115deg, #8b5f2a 0%, #a95732 58%, #5e3420 100%);
+  --orvex-hero-glow-1: rgba(196, 154, 98, 0.18);
+  --orvex-hero-glow-2: rgba(169, 87, 50, 0.14);
+  --orvex-grid-line: rgba(25, 26, 27, 0.045);
+
+  --orvex-shadow-sm: 0 2px 6px rgba(16, 17, 18, 0.06);
+  --orvex-shadow-md: 0 16px 40px rgba(16, 17, 18, 0.09);
+  --orvex-shadow-lg: 0 36px 90px rgba(16, 17, 18, 0.14);
+
+  --orvex-success: #5f6f52;
+  --orvex-success-bg: rgba(95, 111, 82, 0.12);
+  --orvex-warning: #a95732;
+  --orvex-warning-bg: rgba(196, 154, 98, 0.18);
+  --orvex-danger: #9f2a2b;
+  --orvex-danger-bg: rgba(159, 42, 43, 0.1);
+  --orvex-info: #73736d;
+  --orvex-info-bg: rgba(115, 115, 109, 0.12);
+}
+
+:root[data-theme="dark"] {
+  --orvex-bg: #101112;
+  --orvex-surface: #191a1b;
+  --orvex-surface-subtle: #202123;
+  --orvex-surface-elevated: #1d1e20;
+  --orvex-surface-glass: rgba(16, 17, 18, 0.78);
+  --orvex-sidebar-bg: #141516;
+
+  --orvex-border: rgba(233, 215, 185, 0.12);
+  --orvex-border-strong: rgba(196, 154, 98, 0.3);
+
+  --orvex-text: #f3ece1;
+  --orvex-text-secondary: #d4c8b4;
+  --orvex-text-muted: #9a968e;
+
+  /* Obsidian Robotics Palette */
+  --orvex-obsidian: #101112;
+  --orvex-charcoal: #191a1b;
+  --orvex-gold: #c49a62;
+  --orvex-copper: #a95732;
+  --orvex-ivory: #e9d7b9;
+  --orvex-titanium: #73736d;
+
+  --orvex-brand: #c49a62;
+  --orvex-brand-dark: #a95732;
+  --orvex-brand-light: rgba(196, 154, 98, 0.16);
+  --orvex-brand-subtle: rgba(196, 154, 98, 0.1);
+  --orvex-brand-border: rgba(196, 154, 98, 0.36);
+
+  --orvex-accent-secondary: #a95732;
+  --orvex-accent-secondary-subtle: rgba(169, 87, 50, 0.14);
+
+  --orvex-gradient-brand: linear-gradient(125deg, #e9d7b9 0%, #c49a62 50%, #a95732 100%);
+  --orvex-gradient-text: linear-gradient(115deg, #f3e6cf 0%, #c49a62 54%, #a95732 100%);
+  --orvex-hero-glow-1: rgba(196, 154, 98, 0.16);
+  --orvex-hero-glow-2: rgba(169, 87, 50, 0.18);
+  --orvex-grid-line: rgba(233, 215, 185, 0.04);
+
+  --orvex-shadow-sm: 0 2px 6px rgba(0, 0, 0, 0.45);
+  --orvex-shadow-md: 0 18px 46px rgba(0, 0, 0, 0.58);
+  --orvex-shadow-lg: 0 36px 96px rgba(0, 0, 0, 0.72);
+
+  --orvex-success: #b7c4a0;
+  --orvex-success-bg: rgba(183, 196, 160, 0.12);
+  --orvex-warning: #c49a62;
+  --orvex-warning-bg: rgba(196, 154, 98, 0.14);
+  --orvex-danger: #e07a5f;
+  --orvex-danger-bg: rgba(224, 122, 95, 0.14);
+  --orvex-info: #c9bfa9;
+  --orvex-info-bg: rgba(201, 191, 169, 0.1);
+}
+
+/* Reusable ThemeToggle segmented control */
+.orvex-theme-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--orvex-surface-subtle);
+  border: 1px solid var(--orvex-border);
+}
+
+.orvex-theme-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 28px;
+  height: 26px;
+  padding: 0 7px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--orvex-text-muted);
+  font-size: 11.5px;
+  font-weight: 500;
+  transition: background 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.orvex-theme-btn:hover {
+  color: var(--orvex-text);
+}
+
+.orvex-theme-btn.active {
+  background: var(--orvex-surface);
+  color: var(--orvex-brand);
+  box-shadow: var(--orvex-shadow-sm);
+}
+
+.orvex-theme-btn:focus-visible {
+  outline: 2px solid var(--orvex-brand);
+  outline-offset: 1px;
+}
+
+/* Shared Brand Mark — Machined Champagne/Obsidian */
+.orvex-logo-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+  background: linear-gradient(145deg, #252628 0%, #101112 100%);
+  border: 1px solid var(--orvex-gold);
+  color: var(--orvex-ivory);
+  font-family: var(--orvex-font-display);
+  font-weight: 700;
+  font-size: 15px;
+  letter-spacing: 0.04em;
+  box-shadow: 0 6px 20px rgba(196, 154, 98, 0.2);
+  flex-shrink: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

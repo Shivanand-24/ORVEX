@@ -1,5 +1,6 @@
 import json
 from typing import List, Union
+from urllib.parse import urlsplit
 from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -13,6 +14,44 @@ _INSECURE_AUTH_SECRETS = {
     "orvex-secret",
     "password",
 }
+
+_INSECURE_DB_PASSWORDS = {
+    "orvex_dev_secret",
+    "postgres",
+    "password",
+    "changeme",
+    "change-me",
+    "secret",
+    "dev",
+    "development",
+    "default",
+    "admin",
+    "123456",
+    "test",
+}
+
+
+def _validate_production_database_url(raw_url: str, field_name: str) -> None:
+    """Validate that a production database URL uses non-default credentials without exposing them."""
+    url = (raw_url or "").strip()
+    if not url:
+        raise ValueError(f"{field_name} must be configured in production.")
+
+    parsed = urlsplit(url)
+    scheme = (parsed.scheme or "").lower()
+    if not scheme:
+        raise ValueError(f"{field_name} must be a valid database URL in production.")
+    if scheme.startswith("sqlite"):
+        return
+
+    if not parsed.username or not parsed.password:
+        raise ValueError(
+            f"{field_name} must include explicit username and password credentials in production."
+        )
+    if parsed.password.lower() in _INSECURE_DB_PASSWORDS or len(parsed.password) < 12:
+        raise ValueError(
+            f"{field_name} uses an insecure or default password for production (minimum 12 characters)."
+        )
 
 
 class Settings(BaseSettings):
@@ -56,6 +95,23 @@ class Settings(BaseSettings):
     RAG_TOP_K: int = 5
     RAG_SIMILARITY_THRESHOLD: float = 0.25
 
+    # Agent Execution Runner Limits
+    AGENT_MAX_STEPS: int = 8
+    AGENT_MAX_TOTAL_TOKENS: int = 20000
+    AGENT_TIMEOUT_SECONDS: float = 60.0
+    AGENT_MAX_KNOWLEDGE_RESULTS: int = 10
+    AGENT_MAX_OUTPUT_CHARS: int = 16000
+
+    # Background Worker Configuration
+    WORKER_POLL_INTERVAL_SECONDS: float = 1.0
+    WORKER_MAX_BACKOFF_SECONDS: float = 30.0
+    WORKER_HEARTBEAT_INTERVAL_SECONDS: float = 30.0
+    WORKER_STALE_RECOVERY_INTERVAL_SECONDS: float = 60.0
+    WORKER_STALE_JOB_MAX_AGE_SECONDS: int = 180
+    WORKER_SHUTDOWN_GRACE_SECONDS: float = 30.0
+    WORKER_RETRY_BASE_BACKOFF_SECONDS: int = 15
+    WORKER_RETRY_MAX_BACKOFF_SECONDS: int = 300
+
     # Authentication Foundation Configuration
     AUTH_SECRET_KEY: Union[str, None] = None
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60
@@ -80,6 +136,8 @@ class Settings(BaseSettings):
                 raise ValueError(
                     "AUTH_SECRET_KEY is insecure or too short for production (minimum 32 characters)."
                 )
+            _validate_production_database_url(self.DATABASE_URL, "DATABASE_URL")
+            _validate_production_database_url(self.SYNC_DATABASE_URL, "SYNC_DATABASE_URL")
         return self
 
     @field_validator("ALLOWED_DOCUMENT_EXTENSIONS", mode="before")

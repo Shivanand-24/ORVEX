@@ -122,6 +122,8 @@ def test_auth_settings_foundation_and_production_validation() -> None:
         _env_file=None,
         APP_ENV="production",
         AUTH_SECRET_KEY="a" * 32,
+        DATABASE_URL="postgresql+asyncpg://orvex_prod:StrongProdPass!92@db.internal:5432/orvex",
+        SYNC_DATABASE_URL="postgresql+psycopg2://orvex_prod:StrongProdPass!92@db.internal:5432/orvex",
     )
     assert strong_prod.AUTH_SECRET_KEY == "a" * 32
 
@@ -133,7 +135,10 @@ def test_alembic_0007_linear_head_and_revises_0006() -> None:
     script = ScriptDirectory.from_config(alembic_cfg)
 
     heads = script.get_heads()
-    assert heads == ["0007_user_auth_fields"]
+    assert len(heads) == 1
+    assert "0007_user_auth_fields" in [
+        r.revision for r in script.walk_revisions(base="0006_assistant_message_citations", head=heads[0])
+    ]
 
     rev = script.get_revision("0007_user_auth_fields")
     assert rev is not None

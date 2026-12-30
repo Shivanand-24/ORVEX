@@ -30,7 +30,7 @@ const navigationGroups: NavGroup[] = [
       {
         label: "Overview",
         icon: LayoutDashboard,
-        path: "/",
+        path: "/dashboard",
       },
       {
         label: "AI Assistant",
@@ -111,7 +111,7 @@ function Sidebar() {
                   <NavLink
                     key={item.label}
                     to={item.path}
-                    end={item.path === "/"}
+                    end={item.path === "/dashboard"}
                     className={({ isActive }) =>
                       `navigation-item ${isActive ? "active" : ""}`
                     }

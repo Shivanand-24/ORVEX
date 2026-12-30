@@ -78,21 +78,28 @@ async def create_conversation(
     description="List assistant conversations within the specified organization (scoped to caller unless admin).",
 )
 async def list_conversations(
+    response: Response,
     organization_id: UUID = Query(..., description="Tenant organization ID (required)"),
     skip: int = Query(0, ge=0, description="Pagination skip offset"),
     limit: int = Query(100, ge=1, le=1000, description="Pagination limit"),
     membership: OrganizationMembership = Depends(require_org_member),
     db: AsyncSession = Depends(get_db_session),
 ) -> List[ConversationResponse]:
+    owner_user_id = None if membership.role == "admin" else membership.user_id
     conversations = await assistant_conversation_service.list_conversations(
         db,
         organization_id=membership.organization_id,
+        user_id=owner_user_id,
         skip=skip,
         limit=limit,
     )
-    if membership.role == "admin":
-        return conversations
-    return [c for c in conversations if c.user_id == membership.user_id]
+    total = await assistant_conversation_service.count_conversations(
+        db,
+        organization_id=membership.organization_id,
+        user_id=owner_user_id,
+    )
+    response.headers["X-Total-Count"] = str(total)
+    return conversations
 
 
 @router.get(
