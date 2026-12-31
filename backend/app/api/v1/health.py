@@ -5,7 +5,12 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import get_db_session
-from app.schemas.health import DatabaseHealthResponse, HealthResponse
+from app.schemas.health import (
+    DatabaseHealthResponse,
+    HealthResponse,
+    ReadinessChecks,
+    ReadinessHealthResponse,
+)
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -57,3 +62,53 @@ async def get_db_health(db: AsyncSession = Depends(get_db_session)) -> DatabaseH
                 details="Database connection unavailable.",
             ).model_dump(),
         )
+
+
+@router.get(
+    "/health/ready",
+    response_model=ReadinessHealthResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Readiness Check",
+    description="Check that required runtime dependencies (database connectivity and pgvector extension) are ready.",
+)
+async def get_readiness_health(
+    db: AsyncSession = Depends(get_db_session),
+) -> ReadinessHealthResponse | JSONResponse:
+    """Returns HTTP 200 when database and pgvector are ready, otherwise sanitized HTTP 503."""
+    db_ok = False
+    pgvector_ok = False
+
+    try:
+        ping = await db.execute(text("SELECT 1"))
+        db_ok = ping.scalar() == 1
+    except Exception as exc:
+        logger.warning("Readiness database check failed (%s)", type(exc).__name__)
+
+    if db_ok:
+        try:
+            ext_res = await db.execute(
+                text(
+                    "SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname = :ext_name)"
+                ),
+                {"ext_name": "vector"},
+            )
+            pgvector_ok = bool(ext_res.scalar())
+        except Exception as exc:
+            logger.warning("Readiness pgvector check failed (%s)", type(exc).__name__)
+
+    checks = ReadinessChecks(database=db_ok, pgvector=pgvector_ok)
+    if db_ok and pgvector_ok:
+        return ReadinessHealthResponse(
+            status="ready",
+            checks=checks,
+            details="All required dependencies are ready.",
+        )
+
+    return JSONResponse(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        content=ReadinessHealthResponse(
+            status="not_ready",
+            checks=checks,
+            details="One or more required dependencies are unavailable.",
+        ).model_dump(),
+    )

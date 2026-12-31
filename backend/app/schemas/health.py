@@ -26,3 +26,18 @@ class DatabaseHealthResponse(BaseModel):
     database: str = Field(default="PostgreSQL", description="Database engine name")
     connected: bool = Field(default=True, description="Boolean flag indicating database connection success")
     details: str | None = Field(default=None, description="Optional detail message")
+
+
+class ReadinessChecks(BaseModel):
+    """Dependency readiness flags (strictly boolean, no internal details)."""
+
+    database: bool = Field(description="PostgreSQL connectivity readiness")
+    pgvector: bool = Field(description="Required pgvector extension availability")
+
+
+class ReadinessHealthResponse(BaseModel):
+    """Response schema for service readiness endpoint."""
+
+    status: str = Field(description="Readiness status ('ready' or 'not_ready')")
+    checks: ReadinessChecks
+    details: str = Field(description="Sanitized readiness summary message")

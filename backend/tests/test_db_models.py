@@ -37,20 +37,21 @@ EXPECTED_TABLES = {
     "workflow_executions",
     "audit_logs",
     "background_jobs",
+    "worker_heartbeats",
     "knowledge_chunk_embeddings",
 }
 
 
 def test_all_16_tables_registered_in_metadata() -> None:
-    """Verify that all 18 required tables are registered in SQLAlchemy metadata."""
+    """Verify that all 19 required tables are registered in SQLAlchemy metadata."""
     registered_tables = set(Base.metadata.tables.keys())
     assert registered_tables == EXPECTED_TABLES
-    assert len(registered_tables) == 18
+    assert len(registered_tables) == 19
 
 
 def test_table_count() -> None:
-    """Verify metadata contains exactly 18 tables."""
-    assert len(Base.metadata.tables) == 18
+    """Verify metadata contains exactly 19 tables."""
+    assert len(Base.metadata.tables) == 19
 
 
 

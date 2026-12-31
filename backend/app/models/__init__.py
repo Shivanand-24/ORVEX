@@ -9,6 +9,7 @@ from app.models.agent_execution import AgentExecution, AgentExecutionStep
 from app.models.workflow import Workflow, WorkflowStep, WorkflowExecution
 from app.models.audit import AuditLog
 from app.models.job import BackgroundJob
+from app.models.worker_heartbeat import WorkerHeartbeat
 
 __all__ = [
     "Base",
@@ -31,4 +32,5 @@ __all__ = [
     "WorkflowExecution",
     "AuditLog",
     "BackgroundJob",
+    "WorkerHeartbeat",
 ]

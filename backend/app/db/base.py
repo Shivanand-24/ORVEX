@@ -11,3 +11,4 @@ from app.models.agent_execution import AgentExecution, AgentExecutionStep  # noq
 from app.models.workflow import Workflow, WorkflowStep, WorkflowExecution  # noqa
 from app.models.audit import AuditLog  # noqa
 from app.models.job import BackgroundJob  # noqa
+from app.models.worker_heartbeat import WorkerHeartbeat  # noqa
