@@ -96,18 +96,22 @@ def _to_public_view(
     stale_after_seconds: int,
 ) -> dict[str, Any]:
     """Build a sanitized worker status view that never exposes internal worker_id."""
+    ts = _as_utc(now)
+    hb_utc = _as_utc(row.last_heartbeat_at)
     liveness = classify_worker_liveness(
         row.status,
-        row.last_heartbeat_at,
-        now=now,
+        hb_utc,
+        now=ts,
         stale_after_seconds=stale_after_seconds,
     )
+    heartbeat_age_seconds = round(max(0.0, (ts - hb_utc).total_seconds()), 3)
     return {
         "public_id": row.public_id,
         "status": row.status,
         "liveness": liveness,
         "started_at": _as_utc(row.started_at),
-        "last_heartbeat_at": _as_utc(row.last_heartbeat_at),
+        "last_heartbeat_at": hb_utc,
+        "heartbeat_age_seconds": heartbeat_age_seconds,
         "last_poll_at": _as_utc(row.last_poll_at) if row.last_poll_at else None,
         "stopped_at": _as_utc(row.stopped_at) if row.stopped_at else None,
         "jobs_completed": int(row.jobs_completed),
@@ -324,6 +328,22 @@ class WorkerHeartbeatRepository:
         ts = _as_utc(now) if now is not None else await self._get_db_now(db)
         return _to_public_view(row, now=ts, stale_after_seconds=window)
 
+    async def get_status_view_by_public_id(
+        self,
+        db: AsyncSession,
+        *,
+        public_id: UUID,
+        now: datetime | None = None,
+        stale_after_seconds: int = DEFAULT_STALE_AFTER_SECONDS,
+    ) -> dict[str, Any] | None:
+        """Return a sanitized status view looked up by opaque public_id."""
+        window = _validate_stale_after(stale_after_seconds)
+        row = await self.get_by_public_id(db, public_id)
+        if row is None:
+            return None
+        ts = _as_utc(now) if now is not None else await self._get_db_now(db)
+        return _to_public_view(row, now=ts, stale_after_seconds=window)
+
     async def list_workers(
         self,
         db: AsyncSession,
@@ -367,6 +387,23 @@ class WorkerHeartbeatRepository:
             await db.execute(stmt)
         ).one()
 
+        counts_by_status: dict[str, int] = {
+            "starting": 0,
+            "running": 0,
+            "stopping": 0,
+            "stopped": 0,
+        }
+        status_rows = (
+            await db.execute(
+                select(WorkerHeartbeat.status, func.count(WorkerHeartbeat.worker_id)).group_by(
+                    WorkerHeartbeat.status
+                )
+            )
+        ).all()
+        for status_val, count_val in status_rows:
+            if status_val in counts_by_status:
+                counts_by_status[status_val] = int(count_val)
+
         active_stmt = select(WorkerHeartbeat.status, WorkerHeartbeat.last_heartbeat_at).where(
             WorkerHeartbeat.status != "stopped"
         )
@@ -396,10 +433,12 @@ class WorkerHeartbeatRepository:
             "live_workers": live_workers,
             "stale_workers": stale_workers,
             "stopped_workers": stopped_workers,
+            "counts_by_status": counts_by_status,
             "total_jobs_completed": int(total_completed),
             "total_jobs_failed": int(total_failed),
             "total_jobs_retried": int(total_retried),
             "oldest_active_heartbeat_age_seconds": oldest_age,
+            "stale_after_seconds": window,
         }
 
 

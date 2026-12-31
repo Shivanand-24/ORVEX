@@ -18,7 +18,7 @@ def test_alembic_0009_linear_head_and_revises_0008() -> None:
     script = ScriptDirectory.from_config(alembic_cfg)
 
     heads = script.get_heads()
-    assert heads == ["0011_worker_heartbeats"]
+    assert heads == ["0012_user_platform_admin"]
 
     rev = script.get_revision("0009_background_jobs")
     assert rev is not None
@@ -37,6 +37,12 @@ def test_alembic_0009_linear_head_and_revises_0008() -> None:
     assert rev11.down_revision == "0010_job_request_id"
     assert callable(rev11.module.upgrade)
     assert callable(rev11.module.downgrade)
+
+    rev12 = script.get_revision("0012_user_platform_admin")
+    assert rev12 is not None
+    assert rev12.down_revision == "0011_worker_heartbeats"
+    assert callable(rev12.module.upgrade)
+    assert callable(rev12.module.downgrade)
 
 
 def test_compute_backoff_seconds_bounded() -> None:

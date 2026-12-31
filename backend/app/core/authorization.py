@@ -14,6 +14,7 @@ ALLOWED_ORG_ROLES: frozenset[str] = frozenset({"admin", "member", "analyst"})
 
 _ORG_ACCESS_DENIED_MSG = "Access to this organization is denied."
 _INSUFFICIENT_ROLE_MSG = "Insufficient organization permissions."
+_PLATFORM_ACCESS_DENIED_MSG = "Platform administrator privileges required."
 
 
 def _parse_organization_id(raw_value: str | None) -> UUID:
@@ -124,3 +125,16 @@ def require_org_roles(
         return membership
 
     return _require_roles
+
+
+async def require_platform_admin(
+    current_user: User = Depends(get_current_user),
+) -> User:
+    """Require an authenticated, active user with platform-admin privileges.
+
+    Always evaluates against the live database user record loaded by
+    `get_current_user` — never trusts JWT role claims or client headers.
+    """
+    if not current_user.is_active or not bool(current_user.is_platform_admin):
+        raise ForbiddenError(_PLATFORM_ACCESS_DENIED_MSG)
+    return current_user

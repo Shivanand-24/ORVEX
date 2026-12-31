@@ -281,6 +281,7 @@ async def test_status_views_fleet_summary_and_no_worker_id_exposure(
     assert view is not None
     assert "worker_id" not in view
     assert view["liveness"] == "live"
+    assert view["heartbeat_age_seconds"] == 30.0
     assert view["jobs_completed"] == 10
 
     listed = await worker_heartbeat_repository.list_workers(
@@ -302,10 +303,17 @@ async def test_status_views_fleet_summary_and_no_worker_id_exposure(
         "live_workers": 1,
         "stale_workers": 1,
         "stopped_workers": 1,
+        "counts_by_status": {
+            "starting": 0,
+            "running": 2,
+            "stopping": 0,
+            "stopped": 1,
+        },
         "total_jobs_completed": 15,
         "total_jobs_failed": 3,
         "total_jobs_retried": 2,
         "oldest_active_heartbeat_age_seconds": 120.0,
+        "stale_after_seconds": 90,
     }
 
 
