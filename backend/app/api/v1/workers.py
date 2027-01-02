@@ -8,11 +8,16 @@ from app.core.authorization import require_platform_admin
 from app.core.errors import NotFoundError
 from app.db.session import get_db_session
 from app.models.user import User
+from app.repositories.job_repository import job_repository
 from app.repositories.worker_heartbeat_repository import (
     DEFAULT_STALE_AFTER_SECONDS,
     worker_heartbeat_repository,
 )
-from app.schemas.worker import WorkerFleetSummaryResponse, WorkerStatusResponse
+from app.schemas.worker import (
+    GlobalQueueDiagnosticsResponse,
+    WorkerFleetSummaryResponse,
+    WorkerStatusResponse,
+)
 
 router = APIRouter()
 
@@ -67,6 +72,30 @@ async def list_workers(
         limit=limit,
     )
     return [WorkerStatusResponse(**row) for row in rows]
+
+
+@router.get(
+    "/diagnostics/queue",
+    response_model=GlobalQueueDiagnosticsResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Global Queue Diagnostics",
+    description="Aggregate platform-wide background job queue health without tenant or payload data (platform admin only).",
+)
+async def get_global_queue_diagnostics(
+    stale_job_max_age_seconds: int = Query(
+        180,
+        ge=10,
+        le=3600,
+        description="Age threshold (seconds) after which a running job is classified stale.",
+    ),
+    _platform_admin: User = Depends(require_platform_admin),
+    db: AsyncSession = Depends(get_db_session),
+) -> GlobalQueueDiagnosticsResponse:
+    diagnostics = await job_repository.get_global_queue_diagnostics(
+        db,
+        stale_job_max_age_seconds=stale_job_max_age_seconds,
+    )
+    return GlobalQueueDiagnosticsResponse(**diagnostics)
 
 
 @router.get(

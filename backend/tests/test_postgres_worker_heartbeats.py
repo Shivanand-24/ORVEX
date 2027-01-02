@@ -5,7 +5,7 @@ Safety guarantees:
 - Absent env var -> skips cleanly.
 - Never prints or logs the URL, username, password, or credentials.
 - Verifies `SELECT current_database()` == `orvex_test_phase_7_4_4` and
-  Alembic revision == `0011_worker_heartbeats`.
+  Alembic revision == `0012_user_platform_admin`.
 - Never modifies `orvex_db` and never runs migrations automatically.
 - Cleans up only rows created by each test.
 """
@@ -44,7 +44,7 @@ from tests.test_postgres_concurrency import (
     _get_validated_pg_url_or_skip,
 )
 
-REQUIRED_WORKER_HB_REVISION = "0011_worker_heartbeats"
+REQUIRED_WORKER_HB_REVISION = "0012_user_platform_admin"
 
 
 async def _wait_barrier(ready_count: list[int], total: int, event: asyncio.Event) -> None:

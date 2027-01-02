@@ -2,7 +2,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import UUID, uuid4
 
-from sqlalchemy import func, select, update
+from sqlalchemy import and_, case, delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -10,6 +10,9 @@ from app.models.worker_heartbeat import WorkerHeartbeat
 
 VALID_WORKER_STATUSES = frozenset({"starting", "running", "stopping", "stopped"})
 DEFAULT_STALE_AFTER_SECONDS = 90
+DEFAULT_STOPPED_RETENTION_DAYS = 7
+DEFAULT_PRUNE_BATCH_SIZE = 500
+MAX_PRUNE_BATCH_SIZE = 5000
 
 # Atomic SQL source-status guards for strict lifecycle transitions (update_status).
 _STRICT_SOURCE_STATUSES: dict[str, frozenset[str]] = {
@@ -379,60 +382,98 @@ class WorkerHeartbeatRepository:
 
         stmt = select(
             func.count(WorkerHeartbeat.worker_id),
+            func.coalesce(
+                func.sum(case((WorkerHeartbeat.status == "starting", 1), else_=0)), 0
+            ),
+            func.coalesce(
+                func.sum(case((WorkerHeartbeat.status == "running", 1), else_=0)), 0
+            ),
+            func.coalesce(
+                func.sum(case((WorkerHeartbeat.status == "stopping", 1), else_=0)), 0
+            ),
+            func.coalesce(
+                func.sum(case((WorkerHeartbeat.status == "stopped", 1), else_=0)), 0
+            ),
+            func.coalesce(
+                func.sum(
+                    case(
+                        (
+                            and_(
+                                WorkerHeartbeat.status != "stopped",
+                                WorkerHeartbeat.last_heartbeat_at >= cutoff,
+                            ),
+                            1,
+                        ),
+                        else_=0,
+                    )
+                ),
+                0,
+            ),
+            func.coalesce(
+                func.sum(
+                    case(
+                        (
+                            and_(
+                                WorkerHeartbeat.status != "stopped",
+                                WorkerHeartbeat.last_heartbeat_at < cutoff,
+                            ),
+                            1,
+                        ),
+                        else_=0,
+                    )
+                ),
+                0,
+            ),
             func.coalesce(func.sum(WorkerHeartbeat.jobs_completed), 0),
             func.coalesce(func.sum(WorkerHeartbeat.jobs_failed), 0),
             func.coalesce(func.sum(WorkerHeartbeat.jobs_retried), 0),
+            func.min(
+                case(
+                    (
+                        WorkerHeartbeat.status != "stopped",
+                        WorkerHeartbeat.last_heartbeat_at,
+                    ),
+                    else_=None,
+                )
+            ),
         )
-        total_workers, total_completed, total_failed, total_retried = (
-            await db.execute(stmt)
-        ).one()
+        (
+            total_workers,
+            starting_count,
+            running_count,
+            stopping_count,
+            stopped_count,
+            live_workers,
+            stale_workers,
+            total_completed,
+            total_failed,
+            total_retried,
+            oldest_active_hb,
+        ) = (await db.execute(stmt)).one()
 
         counts_by_status: dict[str, int] = {
-            "starting": 0,
-            "running": 0,
-            "stopping": 0,
-            "stopped": 0,
+            "starting": int(starting_count),
+            "running": int(running_count),
+            "stopping": int(stopping_count),
+            "stopped": int(stopped_count),
         }
-        status_rows = (
-            await db.execute(
-                select(WorkerHeartbeat.status, func.count(WorkerHeartbeat.worker_id)).group_by(
-                    WorkerHeartbeat.status
-                )
-            )
-        ).all()
-        for status_val, count_val in status_rows:
-            if status_val in counts_by_status:
-                counts_by_status[status_val] = int(count_val)
 
-        active_stmt = select(WorkerHeartbeat.status, WorkerHeartbeat.last_heartbeat_at).where(
-            WorkerHeartbeat.status != "stopped"
-        )
-        active_rows = (await db.execute(active_stmt)).all()
-
-        live_workers = 0
-        stale_workers = 0
-        oldest_active_hb: datetime | None = None
-        for _status, hb in active_rows:
-            hb_utc = _as_utc(hb)
-            if hb_utc >= cutoff:
-                live_workers += 1
+        if oldest_active_hb is not None:
+            if isinstance(oldest_active_hb, datetime):
+                oldest_hb_utc = _as_utc(oldest_active_hb)
             else:
-                stale_workers += 1
-            if oldest_active_hb is None or hb_utc < oldest_active_hb:
-                oldest_active_hb = hb_utc
-
-        stopped_workers = int(total_workers) - live_workers - stale_workers
-        oldest_age = (
-            round(max(0.0, (ts - oldest_active_hb).total_seconds()), 3)
-            if oldest_active_hb is not None
-            else None
-        )
+                oldest_hb_utc = _as_utc(datetime.fromisoformat(str(oldest_active_hb)))
+            oldest_age: float | None = round(
+                max(0.0, (ts - oldest_hb_utc).total_seconds()), 3
+            )
+        else:
+            oldest_age = None
 
         return {
             "total_workers": int(total_workers),
-            "live_workers": live_workers,
-            "stale_workers": stale_workers,
-            "stopped_workers": stopped_workers,
+            "live_workers": int(live_workers),
+            "stale_workers": int(stale_workers),
+            "stopped_workers": int(stopped_count),
             "counts_by_status": counts_by_status,
             "total_jobs_completed": int(total_completed),
             "total_jobs_failed": int(total_failed),
@@ -440,6 +481,71 @@ class WorkerHeartbeatRepository:
             "oldest_active_heartbeat_age_seconds": oldest_age,
             "stale_after_seconds": window,
         }
+
+    async def prune_stopped_workers(
+        self,
+        db: AsyncSession,
+        *,
+        older_than_days: int = DEFAULT_STOPPED_RETENTION_DAYS,
+        batch_size: int = DEFAULT_PRUNE_BATCH_SIZE,
+        now: datetime | None = None,
+    ) -> int:
+        """Delete a bounded batch of expired stopped worker heartbeat records.
+
+        Only deletes rows where:
+        - status == 'stopped'
+        - stopped_at IS NOT NULL
+        - stopped_at < cutoff (strictly older than retention window)
+
+        Uses FOR UPDATE SKIP LOCKED on PostgreSQL so concurrent pruners do not
+        block or double-count deletions. Returns the exact deleted row count.
+        """
+        if (
+            isinstance(older_than_days, bool)
+            or not isinstance(older_than_days, int)
+            or older_than_days <= 0
+        ):
+            raise ValueError("older_than_days must be a positive integer.")
+        if (
+            isinstance(batch_size, bool)
+            or not isinstance(batch_size, int)
+            or batch_size < 1
+            or batch_size > MAX_PRUNE_BATCH_SIZE
+        ):
+            raise ValueError(
+                f"batch_size must be an integer between 1 and {MAX_PRUNE_BATCH_SIZE}."
+            )
+
+        ts = _as_utc(now) if now is not None else await self._get_db_now(db)
+        cutoff = ts - timedelta(days=older_than_days)
+
+        dialect_name = db.bind.dialect.name if db.bind is not None else ""
+        candidate_stmt = (
+            select(WorkerHeartbeat.worker_id)
+            .where(
+                WorkerHeartbeat.status == "stopped",
+                WorkerHeartbeat.stopped_at.is_not(None),
+                WorkerHeartbeat.stopped_at < cutoff,
+            )
+            .order_by(WorkerHeartbeat.stopped_at.asc())
+            .limit(batch_size)
+        )
+        if dialect_name == "postgresql":
+            candidate_stmt = candidate_stmt.with_for_update(skip_locked=True)
+
+        candidate_ids = list((await db.execute(candidate_stmt)).scalars().all())
+        if not candidate_ids:
+            return 0
+
+        del_stmt = delete(WorkerHeartbeat).where(
+            WorkerHeartbeat.worker_id.in_(candidate_ids),
+            WorkerHeartbeat.status == "stopped",
+            WorkerHeartbeat.stopped_at.is_not(None),
+            WorkerHeartbeat.stopped_at < cutoff,
+        )
+        result = await db.execute(del_stmt)
+        await db.flush()
+        return int(result.rowcount or 0)
 
 
 worker_heartbeat_repository = WorkerHeartbeatRepository()

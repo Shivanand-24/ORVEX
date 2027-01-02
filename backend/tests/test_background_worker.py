@@ -1350,6 +1350,7 @@ def test_worker_metrics_initial_values_and_snapshot_isolation() -> None:
         "jobs_failed",
         "jobs_retried",
         "stale_recovered",
+        "heartbeat_failures",
         "started_at",
         "last_poll_at",
         "last_job_finished_at",
@@ -1360,6 +1361,7 @@ def test_worker_metrics_initial_values_and_snapshot_isolation() -> None:
     assert snap["jobs_failed"] == 0
     assert snap["jobs_retried"] == 0
     assert snap["stale_recovered"] == 0
+    assert snap["heartbeat_failures"] == 0
     assert snap["started_at"] is None
     assert snap["last_poll_at"] is None
     assert snap["last_job_finished_at"] is None
@@ -2220,3 +2222,80 @@ async def test_heartbeat_continues_updating_during_long_running_job(
     assert hb_ticks >= 2
     await db_session.refresh(job)
     assert job.status == "completed"
+
+
+@pytest.mark.anyio
+async def test_worker_heartbeat_failures_counter_increments_and_excludes_duplicates(
+    db_session: AsyncSession,
+) -> None:
+    from app.repositories.worker_heartbeat_repository import (
+        DuplicateWorkerError,
+        WorkerHeartbeatRepository,
+    )
+
+    class _FailingRepo(WorkerHeartbeatRepository):
+        async def register(self, db, **kwargs):
+            raise RuntimeError("register db failure")
+
+        async def update_heartbeat(self, db, **kwargs):
+            raise RuntimeError("heartbeat db failure")
+
+        async def update_status(self, db, **kwargs):
+            raise RuntimeError("transition db failure")
+
+    org = Organization(name="HB Failure Counter Org", slug="hb-failure-counter-org")
+    db_session.add(org)
+    await db_session.commit()
+
+    job, _ = await job_repository.enqueue(
+        db_session,
+        organization_id=org.id,
+        job_type="document_reindex",
+        resource_id=uuid.uuid4(),
+    )
+    await db_session.commit()
+
+    done_event = asyncio.Event()
+
+    async def handler(_ctx: JobContext) -> None:
+        done_event.set()
+
+    registry = JobHandlerRegistry()
+    registry.register("document_reindex", handler)
+
+    worker = BackgroundWorker(
+        session_factory=_make_session_factory(db_session),
+        config=WorkerConfig(worker_id=f"hb-fail-cnt-{uuid.uuid4().hex[:8]}"),
+        registry=registry,
+        worker_heartbeat_repo=_FailingRepo(),
+    )
+
+    assert await worker._register_worker_heartbeat() is False
+    assert worker.get_metrics()["heartbeat_failures"] == 1
+
+    # Simulate registered worker to exercise update_heartbeat and update_status failures
+    worker._worker_hb_registered = True
+    await worker._send_worker_heartbeat()
+    assert worker.get_metrics()["heartbeat_failures"] == 2
+    await worker._transition_worker_heartbeat("stopping")
+    assert worker.get_metrics()["heartbeat_failures"] == 3
+
+    # Job execution still succeeds despite heartbeat failures
+    assert await worker.run_once() is True
+    await db_session.refresh(job)
+    assert job.status == "completed"
+    assert worker.get_metrics()["jobs_completed"] == 1
+
+    # DuplicateWorkerError must NOT increment heartbeat_failures
+    class _DupRepo(WorkerHeartbeatRepository):
+        async def register(self, db, **kwargs):
+            raise DuplicateWorkerError("already exists")
+
+    dup_worker = BackgroundWorker(
+        session_factory=_make_session_factory(db_session),
+        config=WorkerConfig(worker_id=f"hb-dup-cnt-{uuid.uuid4().hex[:8]}"),
+        registry=JobHandlerRegistry(),
+        worker_heartbeat_repo=_DupRepo(),
+    )
+    assert await dup_worker._register_worker_heartbeat() is False
+    assert dup_worker.get_metrics()["heartbeat_failures"] == 0

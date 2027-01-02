@@ -354,3 +354,110 @@ async def test_fail_or_retry_rejects_stale_attempt_count(db_session: AsyncSessio
     await db_session.refresh(job)
     assert job.status == "running"
     assert job.attempt_count == 2
+
+
+@pytest.mark.anyio
+async def test_resolve_now_uses_db_clock_and_normalizes_iso_strings(
+    db_session: AsyncSession,
+) -> None:
+    from unittest.mock import MagicMock
+
+    explicit = datetime(2027, 1, 2, 12, 0, 0, tzinfo=timezone.utc)
+
+    # Explicit `now` is returned unchanged without querying DB clock
+    exec_calls = 0
+    orig_execute = db_session.execute
+
+    async def _counting_execute(*args, **kwargs):
+        nonlocal exec_calls
+        exec_calls += 1
+        return await orig_execute(*args, **kwargs)
+
+    db_session.execute = _counting_execute  # type: ignore[method-assign]
+    try:
+        resolved_explicit = await job_repository._resolve_now(db_session, explicit)
+    finally:
+        db_session.execute = orig_execute  # type: ignore[method-assign]
+    assert resolved_explicit is explicit
+    assert exec_calls == 0
+
+    # `now=None` queries DB clock via select(func.now()) and returns UTC-aware datetime
+    db_calls = 0
+
+    async def _counting_db_execute(*args, **kwargs):
+        nonlocal db_calls
+        db_calls += 1
+        return await orig_execute(*args, **kwargs)
+
+    db_session.execute = _counting_db_execute  # type: ignore[method-assign]
+    try:
+        resolved_db = await job_repository._resolve_now(db_session, None)
+    finally:
+        db_session.execute = orig_execute  # type: ignore[method-assign]
+    assert db_calls == 1
+    assert isinstance(resolved_db, datetime)
+    assert resolved_db.tzinfo == timezone.utc
+
+    # SQLite ISO-string normalization
+    class _FakeIsoResult:
+        def scalar_one(self) -> str:
+            return "2027-01-02 12:34:56"
+
+    fake_db = MagicMock()
+
+    async def _fake_exec(*_args, **_kwargs):
+        return _FakeIsoResult()
+
+    fake_db.execute = _fake_exec
+    normalized = await job_repository._resolve_now(fake_db, None)
+    assert normalized == datetime(2027, 1, 2, 12, 34, 56, tzinfo=timezone.utc)
+    assert normalized.tzinfo == timezone.utc
+
+
+@pytest.mark.anyio
+async def test_recover_stale_and_queue_summary_default_to_db_clock(
+    db_session: AsyncSession,
+) -> None:
+    from unittest.mock import patch
+
+    org = Organization(name="DB Clock Org", slug="db-clock-org")
+    db_session.add(org)
+    await db_session.commit()
+
+    fixed_db_now = datetime(2027, 1, 2, 12, 0, 0, tzinfo=timezone.utc)
+    stale_ts = fixed_db_now - timedelta(minutes=10)
+    stale_job = BackgroundJob(
+        organization_id=org.id,
+        job_type="document_reindex",
+        resource_id=uuid.uuid4(),
+        status="running",
+        attempt_count=1,
+        max_attempts=3,
+        run_after=stale_ts,
+        locked_at=stale_ts,
+        heartbeat_at=stale_ts,
+        worker_id="db-clock-worker",
+    )
+    db_session.add(stale_job)
+    await db_session.commit()
+
+    with patch.object(
+        job_repository, "_resolve_now", wraps=job_repository._resolve_now
+    ) as spy_resolve:
+        summary = await job_repository.get_queue_summary(
+            db_session, organization_id=org.id
+        )
+        assert summary["organization_id"] == org.id
+        assert spy_resolve.await_count == 1
+        assert spy_resolve.await_args.args[1] is None
+
+    with patch.object(
+        job_repository, "_resolve_now", return_value=fixed_db_now
+    ) as mock_resolve:
+        recovered = await job_repository.recover_stale_jobs(
+            db_session, max_age_seconds=180, organization_id=org.id
+        )
+        await db_session.commit()
+        assert mock_resolve.await_count == 1
+        assert mock_resolve.await_args.args[1] is None
+        assert recovered == [(stale_job.id, "pending")]

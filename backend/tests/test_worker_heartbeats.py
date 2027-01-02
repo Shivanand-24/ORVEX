@@ -609,3 +609,300 @@ async def test_competing_transitions_only_one_wins_stop(
     row = await worker_heartbeat_repository.get_by_worker_id(db_session, "worker-race")
     assert row is not None
     assert row.status == "stopped"
+
+
+@pytest.mark.anyio
+async def test_prune_stopped_workers_retention_boundaries_and_safety(
+    db_session: AsyncSession,
+) -> None:
+    from sqlalchemy import update
+
+    now = datetime(2027, 1, 2, 12, 0, 0, tzinfo=timezone.utc)
+    cutoff = now - timedelta(days=7)
+
+    # Empty table -> 0
+    assert await worker_heartbeat_repository.prune_stopped_workers(db_session, now=now) == 0
+
+    # Validation checks
+    with pytest.raises(ValueError, match="older_than_days"):
+        await worker_heartbeat_repository.prune_stopped_workers(
+            db_session, older_than_days=0, now=now
+        )
+    with pytest.raises(ValueError, match="batch_size"):
+        await worker_heartbeat_repository.prune_stopped_workers(
+            db_session, batch_size=0, now=now
+        )
+    with pytest.raises(ValueError, match="batch_size"):
+        await worker_heartbeat_repository.prune_stopped_workers(
+            db_session, batch_size=5001, now=now
+        )
+
+    # Old stopped (strictly older than 7 days -> DELETED)
+    old_stopped_ts = cutoff - timedelta(seconds=1)
+    await worker_heartbeat_repository.register(
+        db_session,
+        worker_id="prune-old-stopped",
+        status="stopped",
+        started_at=old_stopped_ts - timedelta(hours=1),
+        now=old_stopped_ts,
+    )
+    # Exact boundary (stopped_at == cutoff -> RETAINED)
+    await worker_heartbeat_repository.register(
+        db_session,
+        worker_id="prune-exact-boundary",
+        status="stopped",
+        started_at=cutoff - timedelta(hours=1),
+        now=cutoff,
+    )
+    # Recent stopped (RETAINED)
+    recent_ts = cutoff + timedelta(minutes=5)
+    await worker_heartbeat_repository.register(
+        db_session,
+        worker_id="prune-recent-stopped",
+        status="stopped",
+        started_at=recent_ts - timedelta(hours=1),
+        now=recent_ts,
+    )
+    # Stopped with NULL stopped_at (RETAINED safely)
+    await worker_heartbeat_repository.register(
+        db_session,
+        worker_id="prune-null-stopped-at",
+        status="stopped",
+        started_at=old_stopped_ts - timedelta(hours=1),
+        now=old_stopped_ts,
+    )
+    await db_session.execute(
+        update(WorkerHeartbeat)
+        .where(WorkerHeartbeat.worker_id == "prune-null-stopped-at")
+        .values(stopped_at=None)
+    )
+    # Active workers with very old timestamps (NEVER deleted)
+    for status_val in ("starting", "running", "stopping"):
+        await worker_heartbeat_repository.register(
+            db_session,
+            worker_id=f"prune-active-{status_val}",
+            status=status_val,
+            started_at=old_stopped_ts - timedelta(days=30),
+            now=old_stopped_ts - timedelta(days=30),
+        )
+    await db_session.commit()
+
+    deleted = await worker_heartbeat_repository.prune_stopped_workers(
+        db_session, older_than_days=7, now=now
+    )
+    await db_session.commit()
+    assert deleted == 1
+
+    # Repeated pruning is idempotent
+    deleted_again = await worker_heartbeat_repository.prune_stopped_workers(
+        db_session, older_than_days=7, now=now
+    )
+    await db_session.commit()
+    assert deleted_again == 0
+
+    assert (
+        await worker_heartbeat_repository.get_by_worker_id(db_session, "prune-old-stopped")
+        is None
+    )
+    for keep_id in (
+        "prune-exact-boundary",
+        "prune-recent-stopped",
+        "prune-null-stopped-at",
+        "prune-active-starting",
+        "prune-active-running",
+        "prune-active-stopping",
+    ):
+        assert (
+            await worker_heartbeat_repository.get_by_worker_id(db_session, keep_id)
+            is not None
+        )
+
+
+@pytest.mark.anyio
+async def test_prune_stopped_workers_respects_batch_limit_and_oldest_first(
+    db_session: AsyncSession,
+) -> None:
+    now = datetime(2027, 1, 2, 12, 0, 0, tzinfo=timezone.utc)
+    for idx in range(5):
+        stopped_ts = now - timedelta(days=10 + idx)
+        await worker_heartbeat_repository.register(
+            db_session,
+            worker_id=f"prune-batch-{idx}",
+            status="stopped",
+            started_at=stopped_ts - timedelta(hours=1),
+            now=stopped_ts,
+        )
+    await db_session.commit()
+
+    first_batch = await worker_heartbeat_repository.prune_stopped_workers(
+        db_session, older_than_days=7, batch_size=2, now=now
+    )
+    await db_session.commit()
+    assert first_batch == 2
+
+    # Oldest two (idx 4, 3) removed; newer three remain
+    assert await worker_heartbeat_repository.get_by_worker_id(db_session, "prune-batch-4") is None
+    assert await worker_heartbeat_repository.get_by_worker_id(db_session, "prune-batch-3") is None
+    assert await worker_heartbeat_repository.get_by_worker_id(db_session, "prune-batch-0") is not None
+
+    second_batch = await worker_heartbeat_repository.prune_stopped_workers(
+        db_session, older_than_days=7, batch_size=10, now=now
+    )
+    await db_session.commit()
+    assert second_batch == 3
+
+    third_batch = await worker_heartbeat_repository.prune_stopped_workers(
+        db_session, older_than_days=7, batch_size=10, now=now
+    )
+    assert third_batch == 0
+
+
+@pytest.mark.anyio
+async def test_prune_stopped_workers_concurrent_calls_safe(
+    db_session: AsyncSession,
+) -> None:
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    now = datetime(2027, 1, 2, 12, 0, 0, tzinfo=timezone.utc)
+    old_ts = now - timedelta(days=14)
+    for idx in range(6):
+        await worker_heartbeat_repository.register(
+            db_session,
+            worker_id=f"prune-conc-{idx}",
+            status="stopped",
+            started_at=old_ts - timedelta(hours=1),
+            now=old_ts - timedelta(minutes=idx),
+        )
+    await db_session.commit()
+
+    factory = async_sessionmaker(
+        bind=db_session.bind,
+        class_=AsyncSession,
+        expire_on_commit=False,
+    )
+
+    async def _run_prune() -> int:
+        async with factory() as s:
+            count = await worker_heartbeat_repository.prune_stopped_workers(
+                s, older_than_days=7, batch_size=4, now=now
+            )
+            await s.commit()
+            return count
+
+    # Sequential-safe competing calls (SQLite StaticPool shares one connection)
+    c1 = await _run_prune()
+    c2 = await _run_prune()
+    c3 = await _run_prune()
+    assert c1 == 4
+    assert c2 == 2
+    assert c3 == 0
+
+
+@pytest.mark.anyio
+async def test_worker_maybe_prune_hook_interval_and_error_isolation(
+    db_session: AsyncSession,
+) -> None:
+    from unittest.mock import patch
+    from app.repositories.worker_heartbeat_repository import WorkerHeartbeatRepository
+    from app.worker import BackgroundWorker, JobHandlerRegistry, WorkerConfig
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    factory = async_sessionmaker(
+        bind=db_session.bind,
+        class_=AsyncSession,
+        expire_on_commit=False,
+    )
+
+    class _FailingPruneRepo(WorkerHeartbeatRepository):
+        async def prune_stopped_workers(self, db, **kwargs):
+            raise RuntimeError("transient prune error")
+
+    with patch("app.worker.runtime.time.monotonic") as mock_mono:
+        mock_mono.return_value = 100.0
+        worker = BackgroundWorker(
+            session_factory=factory,
+            config=WorkerConfig(worker_id="prune-hook-worker"),
+            registry=JobHandlerRegistry(),
+            worker_heartbeat_repo=_FailingPruneRepo(),
+        )
+        # Before 1 hour elapses -> skipped (returns 0, never raises)
+        mock_mono.return_value = 1000.0
+        assert await worker._maybe_prune_stopped_workers() == 0
+
+        # After 1 hour elapses -> runs, catches DB error safely, returns 0
+        mock_mono.return_value = 3701.0
+        assert await worker._maybe_prune_stopped_workers() == 0
+
+
+@pytest.mark.anyio
+async def test_get_fleet_summary_executes_single_aggregate_query(
+    db_session: AsyncSession,
+) -> None:
+    now = datetime(2027, 1, 2, 12, 0, 0, tzinfo=timezone.utc)
+
+    # Empty table -> single query returns zeros and None oldest age
+    exec_count = 0
+    orig_execute = db_session.execute
+
+    async def _counting_execute(*args, **kwargs):
+        nonlocal exec_count
+        exec_count += 1
+        return await orig_execute(*args, **kwargs)
+
+    db_session.execute = _counting_execute  # type: ignore[method-assign]
+    try:
+        empty_summary = await worker_heartbeat_repository.get_fleet_summary(
+            db_session, now=now, stale_after_seconds=90
+        )
+    finally:
+        db_session.execute = orig_execute  # type: ignore[method-assign]
+
+    assert exec_count == 1
+    assert empty_summary["total_workers"] == 0
+    assert empty_summary["oldest_active_heartbeat_age_seconds"] is None
+
+    # Populate all four lifecycle states (live + stale + stopped)
+    await worker_heartbeat_repository.register(
+        db_session, worker_id="sq-starting", status="starting", now=now - timedelta(seconds=10)
+    )
+    await worker_heartbeat_repository.register(
+        db_session, worker_id="sq-running-live", status="running", now=now - timedelta(seconds=20)
+    )
+    await worker_heartbeat_repository.register(
+        db_session, worker_id="sq-running-stale", status="running", now=now - timedelta(seconds=150)
+    )
+    await worker_heartbeat_repository.register(
+        db_session, worker_id="sq-stopping", status="stopping", now=now - timedelta(seconds=30)
+    )
+    await worker_heartbeat_repository.register(
+        db_session, worker_id="sq-stopped", status="stopped", now=now - timedelta(minutes=10)
+    )
+    await db_session.commit()
+
+    exec_count = 0
+    db_session.execute = _counting_execute  # type: ignore[method-assign]
+    try:
+        summary = await worker_heartbeat_repository.get_fleet_summary(
+            db_session, now=now, stale_after_seconds=90
+        )
+    finally:
+        db_session.execute = orig_execute  # type: ignore[method-assign]
+
+    assert exec_count == 1
+    assert summary == {
+        "total_workers": 5,
+        "live_workers": 3,
+        "stale_workers": 1,
+        "stopped_workers": 1,
+        "counts_by_status": {
+            "starting": 1,
+            "running": 2,
+            "stopping": 1,
+            "stopped": 1,
+        },
+        "total_jobs_completed": 0,
+        "total_jobs_failed": 0,
+        "total_jobs_retried": 0,
+        "oldest_active_heartbeat_age_seconds": 150.0,
+        "stale_after_seconds": 90,
+    }

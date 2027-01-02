@@ -2,7 +2,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Sequence
 from uuid import UUID
 
-from sqlalchemy import func, select, update
+from sqlalchemy import and_, case, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -31,6 +31,28 @@ def compute_backoff_seconds(
 
 class JobRepository:
     """Encapsulates tenant-scoped, concurrency-safe access to durable background_jobs."""
+
+    async def _resolve_now(
+        self,
+        db: AsyncSession,
+        now: datetime | None,
+    ) -> datetime:
+        """Return explicit `now` unchanged, or resolve current UTC time from DB clock."""
+        if now is not None:
+            return now
+        db_now = (await db.execute(select(func.now()))).scalar_one()
+        if isinstance(db_now, datetime):
+            return (
+                db_now.replace(tzinfo=timezone.utc)
+                if db_now.tzinfo is None
+                else db_now.astimezone(timezone.utc)
+            )
+        parsed = datetime.fromisoformat(str(db_now))
+        return (
+            parsed.replace(tzinfo=timezone.utc)
+            if parsed.tzinfo is None
+            else parsed.astimezone(timezone.utc)
+        )
 
     async def enqueue(
         self,
@@ -410,7 +432,7 @@ class JobRepository:
         if max_age_seconds <= 0:
             raise ValueError("max_age_seconds must be > 0.")
 
-        ts = now or datetime.now(timezone.utc)
+        ts = await self._resolve_now(db, now)
         cutoff = ts - timedelta(seconds=max_age_seconds)
         last_alive = func.coalesce(
             BackgroundJob.heartbeat_at,
@@ -452,7 +474,7 @@ class JobRepository:
         if stale_max_age_seconds <= 0:
             raise ValueError("stale_max_age_seconds must be > 0.")
 
-        ts = now or datetime.now(timezone.utc)
+        ts = await self._resolve_now(db, now)
         cutoff = ts - timedelta(seconds=stale_max_age_seconds)
 
         status_rows = (
@@ -566,6 +588,186 @@ class JobRepository:
             "most_recent_activity_at": most_recent_activity_at,
             "stale_running_count": stale_running_count,
             "stale_threshold_seconds": int(stale_max_age_seconds),
+        }
+
+    async def get_global_queue_diagnostics(
+        self,
+        db: AsyncSession,
+        *,
+        stale_job_max_age_seconds: int = 180,
+        now: datetime | None = None,
+    ) -> dict[str, Any]:
+        """Compute platform-wide aggregate queue diagnostics in a single SQL query.
+
+        `counts_by_type` counts only active jobs (`pending` and `running`), never
+        terminal historical records. Never selects or exposes tenant IDs, job IDs,
+        resource IDs, payloads, error messages, request IDs, or worker IDs.
+        """
+        if (
+            isinstance(stale_job_max_age_seconds, bool)
+            or not isinstance(stale_job_max_age_seconds, int)
+            or stale_job_max_age_seconds <= 0
+        ):
+            raise ValueError("stale_job_max_age_seconds must be a positive integer.")
+
+        ts = await self._resolve_now(db, now)
+        stale_cutoff = ts - timedelta(seconds=stale_job_max_age_seconds)
+        failed_cutoff = ts - timedelta(hours=24)
+
+        last_alive = func.coalesce(
+            BackgroundJob.heartbeat_at,
+            BackgroundJob.locked_at,
+            BackgroundJob.updated_at,
+        )
+        running_started = func.coalesce(
+            BackgroundJob.locked_at,
+            BackgroundJob.updated_at,
+        )
+        failed_at = func.coalesce(
+            BackgroundJob.completed_at,
+            BackgroundJob.updated_at,
+        )
+        is_active = BackgroundJob.status.in_(("pending", "running"))
+
+        stmt = select(
+            func.coalesce(
+                func.sum(case((BackgroundJob.status == "pending", 1), else_=0)), 0
+            ),
+            func.coalesce(
+                func.sum(case((BackgroundJob.status == "running", 1), else_=0)), 0
+            ),
+            func.coalesce(
+                func.sum(
+                    case(
+                        (
+                            and_(
+                                BackgroundJob.status == "pending",
+                                BackgroundJob.attempt_count > 0,
+                                BackgroundJob.attempt_count < BackgroundJob.max_attempts,
+                                BackgroundJob.run_after <= ts,
+                            ),
+                            1,
+                        ),
+                        else_=0,
+                    )
+                ),
+                0,
+            ),
+            func.coalesce(
+                func.sum(
+                    case(
+                        (
+                            and_(
+                                BackgroundJob.status == "running",
+                                last_alive < stale_cutoff,
+                            ),
+                            1,
+                        ),
+                        else_=0,
+                    )
+                ),
+                0,
+            ),
+            func.coalesce(
+                func.sum(
+                    case(
+                        (
+                            and_(
+                                BackgroundJob.status == "failed",
+                                failed_at >= failed_cutoff,
+                            ),
+                            1,
+                        ),
+                        else_=0,
+                    )
+                ),
+                0,
+            ),
+            func.min(
+                case(
+                    (BackgroundJob.status == "pending", BackgroundJob.created_at),
+                    else_=None,
+                )
+            ),
+            func.min(
+                case(
+                    (BackgroundJob.status == "running", running_started),
+                    else_=None,
+                )
+            ),
+            func.coalesce(
+                func.sum(
+                    case(
+                        (and_(is_active, BackgroundJob.job_type == "agent_execution"), 1),
+                        else_=0,
+                    )
+                ),
+                0,
+            ),
+            func.coalesce(
+                func.sum(
+                    case(
+                        (and_(is_active, BackgroundJob.job_type == "document_ingest"), 1),
+                        else_=0,
+                    )
+                ),
+                0,
+            ),
+            func.coalesce(
+                func.sum(
+                    case(
+                        (and_(is_active, BackgroundJob.job_type == "document_reindex"), 1),
+                        else_=0,
+                    )
+                ),
+                0,
+            ),
+            func.coalesce(
+                func.sum(
+                    case(
+                        (and_(is_active, BackgroundJob.job_type == "workflow_execution"), 1),
+                        else_=0,
+                    )
+                ),
+                0,
+            ),
+        )
+        (
+            total_pending,
+            total_running,
+            retry_eligible_count,
+            stale_running_count,
+            total_failed_last_24h,
+            oldest_pending,
+            oldest_running,
+            active_agent,
+            active_ingest,
+            active_reindex,
+            active_workflow,
+        ) = (await db.execute(stmt)).one()
+
+        def _age_seconds(raw_dt: Any) -> float | None:
+            if raw_dt is None:
+                return None
+            dt = raw_dt if isinstance(raw_dt, datetime) else datetime.fromisoformat(str(raw_dt))
+            dt_utc = dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
+            return round(max(0.0, (ts - dt_utc).total_seconds()), 3)
+
+        return {
+            "total_pending": int(total_pending),
+            "total_running": int(total_running),
+            "retry_eligible_count": int(retry_eligible_count),
+            "stale_running_count": int(stale_running_count),
+            "total_failed_last_24h": int(total_failed_last_24h),
+            "oldest_pending_age_seconds": _age_seconds(oldest_pending),
+            "oldest_running_age_seconds": _age_seconds(oldest_running),
+            "stale_job_max_age_seconds": stale_job_max_age_seconds,
+            "counts_by_type": {
+                "agent_execution": int(active_agent),
+                "document_ingest": int(active_ingest),
+                "document_reindex": int(active_reindex),
+                "workflow_execution": int(active_workflow),
+            },
         }
 
 

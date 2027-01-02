@@ -5,7 +5,7 @@ Safety guarantees:
 - Absent env var -> skips cleanly.
 - Configured URL pointing to anything other than `orvex_test_phase_7_4_4` -> fails immediately.
 - Never prints or logs the URL, username, password, or credentials.
-- Verifies `SELECT current_database()` == `orvex_test_phase_7_4_4` and Alembic revision == `0009_background_jobs`.
+- Verifies `SELECT current_database()` == `orvex_test_phase_7_4_4` and Alembic revision == `0012_user_platform_admin`.
 - Does NOT run Alembic migrations automatically.
 """
 
@@ -46,7 +46,7 @@ from app.services.agent_execution_service import agent_execution_service
 
 PG_TEST_URL_ENV = "ORVEX_PG_TEST_DATABASE_URL"
 REQUIRED_TEST_DB_NAME = "orvex_test_phase_7_4_4"
-REQUIRED_ALEMBIC_REVISION = "0009_background_jobs"
+REQUIRED_ALEMBIC_REVISION = "0012_user_platform_admin"
 _FORBIDDEN_DB_NAMES = frozenset({"orvex_db", "postgres", "template0", "template1"})
 
 

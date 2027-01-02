@@ -87,10 +87,13 @@ class BackgroundWorker:
         self._started_monotonic: float | None = None
         self._metrics_log_interval_seconds: float = float(metrics_log_interval_seconds)
         self._last_metrics_log_monotonic: float = now_mono
+        self._prune_interval_seconds: float = 3600.0
+        self._last_prune_monotonic: float = now_mono
         self._jobs_completed: int = 0
         self._jobs_failed: int = 0
         self._jobs_retried: int = 0
         self._stale_recovered: int = 0
+        self._heartbeat_failures: int = 0
         self._last_poll_at: datetime | None = None
         self._last_job_finished_at: datetime | None = None
 
@@ -122,6 +125,10 @@ class BackgroundWorker:
             return
         with self._metrics_lock:
             self._stale_recovered += count
+
+    def _record_heartbeat_failure(self) -> None:
+        with self._metrics_lock:
+            self._heartbeat_failures += 1
 
     def _record_job_completed(self) -> None:
         now = datetime.now(timezone.utc)
@@ -155,6 +162,7 @@ class BackgroundWorker:
                 "jobs_failed": self._jobs_failed,
                 "jobs_retried": self._jobs_retried,
                 "stale_recovered": self._stale_recovered,
+                "heartbeat_failures": self._heartbeat_failures,
                 "started_at": started_at,
                 "last_poll_at": self._last_poll_at.isoformat() if self._last_poll_at else None,
                 "last_job_finished_at": (
@@ -185,6 +193,7 @@ class BackgroundWorker:
                 "jobs_failed": self._jobs_failed,
                 "jobs_retried": self._jobs_retried,
                 "stale_recovered": self._stale_recovered,
+                "heartbeat_failures": self._heartbeat_failures,
                 "started_at": started_at,
                 "last_poll_at": self._last_poll_at.isoformat() if self._last_poll_at else None,
                 "last_job_finished_at": (
@@ -194,11 +203,12 @@ class BackgroundWorker:
             }
 
         metrics_logger.info(
-            "Worker metrics summary: completed=%d failed=%d retried=%d stale_recovered=%d uptime_seconds=%.3f",
+            "Worker metrics summary: completed=%d failed=%d retried=%d stale_recovered=%d heartbeat_failures=%d uptime_seconds=%.3f",
             snapshot["jobs_completed"],
             snapshot["jobs_failed"],
             snapshot["jobs_retried"],
             snapshot["stale_recovered"],
+            snapshot["heartbeat_failures"],
             snapshot["uptime_seconds"],
             extra=snapshot,
         )
@@ -604,6 +614,7 @@ class BackgroundWorker:
             )
             return False
         except Exception as exc:
+            self._record_heartbeat_failure()
             logger.warning(
                 "Durable worker heartbeat register failed (%s)",
                 type(exc).__name__,
@@ -631,6 +642,7 @@ class BackgroundWorker:
                 )
                 await db.commit()
         except Exception as exc:
+            self._record_heartbeat_failure()
             logger.warning(
                 "Durable worker heartbeat update failed (%s)",
                 type(exc).__name__,
@@ -654,11 +666,39 @@ class BackgroundWorker:
                 )
                 await db.commit()
         except Exception as exc:
+            self._record_heartbeat_failure()
             logger.warning(
                 "Durable worker heartbeat transition to %s failed (%s)",
                 status,
                 type(exc).__name__,
             )
+
+    async def _maybe_prune_stopped_workers(self) -> int:
+        """Conservatively prune expired stopped worker heartbeats in an isolated session.
+
+        Initialized to current monotonic time on startup so restarts never trigger
+        immediate thundering-herd pruning across a fleet.
+        """
+        now_mono = time.monotonic()
+        if (now_mono - self._last_prune_monotonic) < self._prune_interval_seconds:
+            return 0
+        self._last_prune_monotonic = now_mono
+        try:
+            async with self._session_factory() as db:
+                deleted = await self._worker_hb_repo.prune_stopped_workers(db)
+                await db.commit()
+            if deleted > 0:
+                logger.info(
+                    "Pruned %d expired stopped worker heartbeat record(s)",
+                    deleted,
+                )
+            return deleted
+        except Exception as exc:
+            logger.warning(
+                "Durable worker heartbeat prune failed (%s)",
+                type(exc).__name__,
+            )
+            return 0
 
     async def _worker_heartbeat_loop(self, stop_event: asyncio.Event) -> None:
         """Maintain independent worker heartbeats even while idle or executing long jobs."""
@@ -672,6 +712,7 @@ class BackgroundWorker:
             except asyncio.TimeoutError:
                 pass
             await self._send_worker_heartbeat()
+            await self._maybe_prune_stopped_workers()
 
     async def run_forever(self) -> None:
         """Continuously poll and execute jobs until graceful shutdown is requested."""
