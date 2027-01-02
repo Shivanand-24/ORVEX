@@ -26,6 +26,7 @@ from sqlalchemy.ext.asyncio import (
     async_sessionmaker,
     create_async_engine,
 )
+from sqlalchemy.pool import NullPool
 
 from app.models import BackgroundJob, Organization, WorkerHeartbeat
 from app.repositories.job_repository import job_repository
@@ -57,7 +58,7 @@ async def _wait_barrier(ready_count: list[int], total: int, event: asyncio.Event
 @pytest.fixture
 async def pg_hb_engine() -> AsyncGenerator[AsyncEngine, None]:
     url = _get_validated_pg_url_or_skip()
-    engine = create_async_engine(url, pool_size=10, max_overflow=10)
+    engine = create_async_engine(url, poolclass=NullPool)
     try:
         async with engine.connect() as conn:
             db_name = (await conn.execute(text("SELECT current_database()"))).scalar_one()
